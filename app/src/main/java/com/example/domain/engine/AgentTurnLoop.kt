@@ -1,0 +1,595 @@
+package com.example.domain.engine
+
+import com.example.data.room.AppDatabase
+import com.example.data.room.entity.AuditLogEntity
+import com.example.data.room.entity.EmployeeEntity
+import com.example.data.room.entity.MessageEntity
+import com.example.data.room.entity.ProjectEntity
+import com.example.data.room.entity.TaskEntity
+import com.example.domain.models.ApprovalStatus
+import com.example.domain.models.ChangeRequestImpactDto
+import com.example.domain.models.ChatMessage
+import com.example.domain.models.EmployeeStatus
+import com.example.domain.models.LlmRequest
+import com.example.domain.models.MessageRole
+import com.example.domain.models.MessageScope
+import com.example.domain.models.ModelRoute
+import com.example.domain.models.Part
+import com.example.domain.models.ProjectBrief
+import com.example.domain.models.ProjectPlanDto
+import com.example.domain.models.ProjectStatus
+import com.example.domain.models.ResolvedEmployeeRoutes
+import com.example.domain.models.StreamEvent
+import com.example.domain.repository.OrganizationRepository
+import com.example.domain.repository.ProviderRepository
+import com.example.domain.usecases.EmployeeModelResolver
+import com.example.domain.usecases.FallbackLlmExecutor
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.UUID
+import kotlin.coroutines.coroutineContext
+
+sealed class TurnOutcome {
+    data class Success(val resultJson: String, val toolTraceJson: String) : TurnOutcome()
+    data class Failed(val reason: String) : TurnOutcome()
+    data class Paused(val reason: String, val forBudget: Boolean) : TurnOutcome()
+}
+
+@Serializable
+private data class StructuredFallbackAction(
+    val action: String = "",
+    val tool: String = "",
+    val arguments: kotlinx.serialization.json.JsonObject? = null,
+    val answer: String = ""
+)
+
+/**
+ * Multi-step agent turn loop per Sections 6 and 10:
+ * - Assembles prompt in strict Section 6 order
+ * - Supports native tool calling AND structured-prompt fallback for non-tool-calling models
+ * - Enforces configurable max steps (default 12), loop detection (3 identical calls/outputs -> halt),
+ *   Utility-Model history compaction, per-employee/project budget caps, and untrusted envelope wrapping
+ */
+class AgentTurnLoop(
+    private val database: AppDatabase,
+    private val organizationRepository: OrganizationRepository,
+    private val providerRepository: ProviderRepository,
+    private val modelResolver: EmployeeModelResolver,
+    private val fallbackExecutor: FallbackLlmExecutor,
+    private val toolExecutor: AgentToolExecutor = EmptyToolExecutor()
+) {
+    companion object {
+        const val KEY_MAX_STEPS_PER_TASK = "limit_max_steps_per_task"
+        const val KEY_PER_EMPLOYEE_CAP_USD = "limit_per_employee_usd"
+        const val KEY_COMPANY_PAUSED = "company_paused"
+        const val KEY_PROJECT_PAUSED_PREFIX = "project_paused_"
+        const val DEFAULT_MAX_STEPS = 12
+        const val DEFAULT_PER_EMPLOYEE_CAP_USD = 0.50
+        const val LOOP_REPEAT_THRESHOLD = 3
+    }
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    suspend fun executeTask(
+        project: ProjectEntity,
+        task: TaskEntity
+    ): TurnOutcome {
+        val ownerId = task.ownerId
+            ?: return TurnOutcome.Failed("Task '${task.title}' has no assigned ownerId.")
+        val employee = organizationRepository.getEmployee(ownerId)
+            ?: return TurnOutcome.Failed("Assigned specialist '$ownerId' was not found.")
+        if (employee.status != EmployeeStatus.ACTIVE) {
+            return TurnOutcome.Failed("Assigned specialist '${employee.name}' is ${employee.status}, not ACTIVE.")
+        }
+
+        verifyScopeAlignment(project, task)?.let { blockReason ->
+            return TurnOutcome.Failed(blockReason)
+        }
+
+        val routes = modelResolver.resolveForEmployee(employee.id)
+        if (routes.primary == null && routes.fallback == null) {
+            return TurnOutcome.Failed("No enabled LLM provider/model configured for ${employee.name}.")
+        }
+
+        val providers = providerRepository.observeProviders().first()
+        val primaryRoute = routes.primary ?: routes.fallback!!
+        val modelMeta = providers
+            .firstOrNull { it.provider.id == primaryRoute.providerId }
+            ?.models
+            ?.firstOrNull { it.entity.modelId == primaryRoute.modelId }
+        val contextWindow = modelMeta?.capabilities?.contextWindow ?: 32_000
+        val supportsToolCalling = modelMeta?.capabilities?.toolCalling ?: false
+
+        val handbook = organizationRepository.getCompanyHandbook()
+        val memories = organizationRepository.getRelevantMemories(
+            employeeId = employee.id,
+            query = "${task.title} ${task.description}",
+            limit = 5
+        )
+        val allowedTools = toolExecutor.getAllowedTools(employee, project.id)
+        val useStructuredFallback = allowedTools.isNotEmpty() && !supportsToolCalling
+
+        val briefAndPlanSummary = buildBriefAndPlanSummary(project)
+        val depOutputs = loadDependencyOutputs(project.id, task.id)
+        val priorReviews = if (task.reworkCount > 0) {
+            database.collaborationDao().getReviewsForTask(task.id).filter { it.verdict != "PASS" }
+        } else emptyList()
+        val taskAndCriteria = buildString {
+            appendLine("Task ID: ${task.id}")
+            appendLine("Title: ${task.title}")
+            appendLine("Description: ${task.description}")
+            appendLine("Risk Level: ${task.riskLevel}")
+            append("Acceptance Criteria: ${task.acceptanceCriteria}")
+            if (task.reworkCount > 0 || !task.blockedReason.isNullOrBlank() || priorReviews.isNotEmpty()) {
+                appendLine()
+                appendLine("REWORK REQUIRED (Attempt #${task.reworkCount + 1}):")
+                if (!task.blockedReason.isNullOrBlank()) {
+                    appendLine("- Feedback: ${task.blockedReason}")
+                }
+                priorReviews.take(3).forEach { rev ->
+                    appendLine("- ${rev.tier.name} Review (${String.format(java.util.Locale.US, "%.1f", rev.average)}/10): fixes=${rev.fixesJson}")
+                }
+                append("Address every listed issue with verified tool outputs and concrete files.")
+            }
+        }
+
+        val maxSteps = database.storageDao().getSetting(KEY_MAX_STEPS_PER_TASK)
+            ?.toIntOrNull()?.coerceIn(1, 50) ?: DEFAULT_MAX_STEPS
+        val perEmployeeCap = database.storageDao().getSetting(KEY_PER_EMPLOYEE_CAP_USD)
+            ?.toDoubleOrNull()?.coerceAtLeast(0.001) ?: DEFAULT_PER_EMPLOYEE_CAP_USD
+
+        val history = mutableListOf<ChatMessage>(
+            ChatMessage(
+                role = MessageRole.USER,
+                parts = listOf(Part.Text("Execute task '${task.title}' strictly following all handbook rules and acceptance criteria."))
+            )
+        )
+        val traceEntries = mutableListOf<ToolCallTraceEntry>()
+        val toolSignatureCounts = mutableMapOf<String, Int>()
+        val outputCounts = mutableMapOf<String, Int>()
+        var totalIn = 0
+        var totalOut = 0
+        var totalCost = 0.0
+        var lastModelUsed = primaryRoute.modelId
+        var usedAnyFallback = false
+
+        for (step in 1..maxSteps) {
+            coroutineContext.ensureActive()
+
+            if (isExecutionPaused(project.id)) {
+                return TurnOutcome.Paused("Execution paused by Chairman.", forBudget = false)
+            }
+
+            // Enforce project & per-employee budget caps before issuing call
+            val projSpend = database.storageDao().getProjectSpendUsd(project.id)
+            if (project.budgetCapUsd > 0.0 && projSpend >= project.budgetCapUsd) {
+                return TurnOutcome.Paused(
+                    reason = "Project budget cap ($${project.budgetCapUsd}) reached (spent $${String.format(java.util.Locale.US, "%.4f", projSpend)}).",
+                    forBudget = true
+                )
+            }
+            val empSpend = database.storageDao().getEmployeeProjectSpendUsd(project.id, employee.id)
+            if (empSpend >= perEmployeeCap) {
+                return TurnOutcome.Failed(
+                    "Per-employee budget cap ($$perEmployeeCap) exceeded for ${employee.name} (spent $${String.format(java.util.Locale.US, "%.4f", empSpend)})."
+                )
+            }
+
+            // History compaction when conversation grows long
+            if (history.size > 6) {
+                compactHistoryInPlace(history, routes)
+            }
+
+            val assembled = PromptAssembler.assemble(
+                PromptAssemblyRequest(
+                    companyHandbook = handbook,
+                    employee = employee,
+                    relevantMemories = memories,
+                    projectBriefAndPlanSummary = briefAndPlanSummary,
+                    currentTaskAndCriteria = taskAndCriteria,
+                    dependencyOutputs = depOutputs,
+                    allowedTools = allowedTools,
+                    includeOutputTemplate = !useStructuredFallback,
+                    useStructuredToolFallback = useStructuredFallback,
+                    replyLanguageHint = project.language,
+                    contextWindowTokens = contextWindow,
+                    historyMessages = history
+                )
+            )
+
+            val requestMessages = listOf(
+                ChatMessage(MessageRole.SYSTEM, listOf(Part.Text(assembled.systemPrompt)))
+            ) + assembled.retainedHistory
+
+            val textBuffer = StringBuilder()
+            val emittedToolCalls = mutableListOf<Part.ToolCall>()
+            var stepInTokens = 0
+            var stepOutTokens = 0
+            var stepCost = 0.0
+            var stepError: String? = null
+            var activeRouteForStep = primaryRoute
+
+            fallbackExecutor.execute(
+                routes = routes,
+                requestFactory = { route ->
+                    LlmRequest(
+                        model = route.modelId,
+                        messages = requestMessages,
+                        tools = if (useStructuredFallback) emptyList() else allowedTools,
+                        temperature = routes.temperature
+                    )
+                },
+                onRouteActivated = { route, fallbackUsed ->
+                    activeRouteForStep = route
+                    lastModelUsed = route.modelId
+                    if (fallbackUsed) usedAnyFallback = true
+                }
+            ).collect { event ->
+                when (event) {
+                    is StreamEvent.TextDelta -> textBuffer.append(event.text)
+                    is StreamEvent.ToolCall -> emittedToolCalls.add(
+                        Part.ToolCall(
+                            id = event.id,
+                            name = event.name,
+                            argumentsJson = event.argumentsJson
+                        )
+                    )
+                    is StreamEvent.Usage -> {
+                        stepInTokens = event.inTokens
+                        stepOutTokens = event.outTokens
+                        stepCost = event.costUsd
+                    }
+                    is StreamEvent.Error -> stepError = event.message
+                    is StreamEvent.Done -> Unit
+                }
+            }
+
+            if (stepInTokens > 0 || stepOutTokens > 0 || stepCost > 0.0) {
+                totalIn += stepInTokens
+                totalOut += stepOutTokens
+                totalCost += stepCost
+                providerRepository.recordUsage(
+                    employeeId = employee.id,
+                    projectId = project.id,
+                    providerId = activeRouteForStep.providerId,
+                    model = activeRouteForStep.modelId,
+                    inTokens = stepInTokens,
+                    outTokens = stepOutTokens,
+                    costUsd = stepCost
+                )
+                val updatedTotalProjSpend = database.storageDao().getProjectSpendUsd(project.id)
+                val currentProj = database.projectDao().getProject(project.id)
+                if (currentProj != null) {
+                    database.projectDao().upsertProject(currentProj.copy(spentUsd = updatedTotalProjSpend))
+                }
+            }
+
+            val rawStepText = textBuffer.toString().trim()
+            if (stepError != null && rawStepText.isEmpty() && emittedToolCalls.isEmpty()) {
+                return TurnOutcome.Failed("Provider call failed on step $step: $stepError")
+            }
+
+            // Resolve tool calls (native OR structured fallback)
+            val resolvedCalls = if (emittedToolCalls.isNotEmpty()) {
+                emittedToolCalls
+            } else if (useStructuredFallback) {
+                parseStructuredToolFallback(rawStepText, step)
+            } else {
+                emptyList()
+            }
+
+            if (resolvedCalls.isNotEmpty()) {
+                // Loop detection on tool calls
+                for (call in resolvedCalls) {
+                    val sig = "${call.name.trim()}:${call.argumentsJson.trim()}"
+                    val count = (toolSignatureCounts[sig] ?: 0) + 1
+                    toolSignatureCounts[sig] = count
+                    if (count >= LOOP_REPEAT_THRESHOLD) {
+                        return TurnOutcome.Failed(
+                            "Loop detected: tool '${call.name}' repeated $LOOP_REPEAT_THRESHOLD times with identical arguments."
+                        )
+                    }
+                }
+
+                val assistantParts = buildList {
+                    if (rawStepText.isNotEmpty()) add(Part.Text(rawStepText))
+                    if (!useStructuredFallback) addAll(resolvedCalls)
+                }
+                history.add(ChatMessage(MessageRole.ASSISTANT, assistantParts))
+
+                val toolResultParts = mutableListOf<Part>()
+                for (call in resolvedCalls) {
+                    val startMs = System.currentTimeMillis()
+                    val outcome = toolExecutor.executeTool(project.id, task.id, employee, call)
+                    val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                    traceEntries.add(
+                        ToolCallTraceEntry(
+                            step = step,
+                            tool = call.name,
+                            source = outcome.source,
+                            argumentsJson = call.argumentsJson,
+                            durationMs = elapsedMs,
+                            success = outcome.success,
+                            outputPreview = outcome.content.take(400)
+                        )
+                    )
+                    val wrapped = UntrustedEnvelope.wrap(call.name, outcome.source, outcome.content)
+                    if (useStructuredFallback) {
+                        toolResultParts.add(Part.Text(wrapped))
+                    } else {
+                        toolResultParts.add(
+                            Part.ToolResult(
+                                toolCallId = call.id,
+                                name = call.name,
+                                content = wrapped,
+                                isError = !outcome.success
+                            )
+                        )
+                    }
+                }
+                val resultRole = if (useStructuredFallback) MessageRole.USER else MessageRole.TOOL
+                history.add(ChatMessage(resultRole, toolResultParts))
+                continue
+            }
+
+            // Final answer path
+            val finalAnswer = extractStructuredFinalAnswer(rawStepText, useStructuredFallback)
+            if (finalAnswer.isBlank()) {
+                return TurnOutcome.Failed("Model produced empty output on step $step.")
+            }
+            val outCount = (outputCounts[finalAnswer] ?: 0) + 1
+            outputCounts[finalAnswer] = outCount
+            if (outCount >= LOOP_REPEAT_THRESHOLD) {
+                return TurnOutcome.Failed("Loop detected: identical output repeated $LOOP_REPEAT_THRESHOLD times.")
+            }
+
+            val payload = TaskResultPayload(
+                summary = finalAnswer.lineSequence().firstOrNull { it.isNotBlank() }?.take(200) ?: finalAnswer.take(200),
+                rawOutput = finalAnswer,
+                modelUsed = lastModelUsed,
+                usedFallback = usedAnyFallback,
+                stepsTaken = step,
+                totalInTokens = totalIn,
+                totalOutTokens = totalOut,
+                totalCostUsd = totalCost
+            )
+            return TurnOutcome.Success(
+                resultJson = json.encodeToString(payload),
+                toolTraceJson = json.encodeToString(traceEntries)
+            )
+        }
+
+        return TurnOutcome.Failed("Task exceeded max step limit ($maxSteps) without producing a final answer.")
+    }
+
+    private suspend fun verifyScopeAlignment(
+        project: ProjectEntity,
+        task: TaskEntity
+    ): String? {
+        if (!project.planLocked) return null
+        val plan = project.planJson?.let { raw ->
+            runCatching { json.decodeFromString<ProjectPlanDto>(raw) }.getOrNull()
+        }
+        val approvedCrTaskIds = database.projectDao().observeChangeRequests(project.id).first()
+            .filter { it.status == ApprovalStatus.APPROVED }
+            .flatMap { cr ->
+                runCatching { json.decodeFromString<ChangeRequestImpactDto>(cr.impactJson).addedTasks }
+                    .getOrDefault(emptyList())
+                    .map { it.id }
+            }
+            .toSet()
+
+        if (plan != null && plan.tasks.isNotEmpty()) {
+            val plannedIds = plan.tasks.map { it.id }.toSet()
+            if (task.id !in plannedIds && task.id !in approvedCrTaskIds) {
+                val reason = "Scope Guard blocked task '${task.title}' (${task.id}): not part of the locked plan or an approved Change Request."
+                recordScopeGuardBlock(project.id, reason)
+                return reason
+            }
+        }
+
+        val scopeGuard = organizationRepository.getEmployee("emp_scope_guard")
+        if (scopeGuard?.status == EmployeeStatus.ACTIVE && task.id !in approvedCrTaskIds) {
+            val brief = project.briefJson?.let { raw ->
+                runCatching { json.decodeFromString<ProjectBrief>(raw) }.getOrNull()
+            }
+            val taskText = "${task.title} ${task.description}".lowercase()
+            val violatedClause = brief?.scopeOut
+                ?.map { clause -> clause.trim() }
+                ?.firstOrNull { clause -> clause.length >= 4 && taskText.contains(clause.lowercase()) }
+            if (violatedClause != null) {
+                val reason = "Scope Guard (${scopeGuard.name}) blocked task '${task.title}': matches out-of-scope brief constraint '$violatedClause'."
+                recordScopeGuardBlock(project.id, reason)
+                return reason
+            }
+        }
+        return null
+    }
+
+    private suspend fun recordScopeGuardBlock(projectId: String, reason: String) {
+        val now = System.currentTimeMillis()
+        database.storageDao().insertAuditLog(
+            AuditLogEntity(
+                id = UUID.randomUUID().toString(),
+                actor = "emp_scope_guard",
+                action = "SCOPE_GUARD_BLOCKED",
+                detail = reason,
+                createdAt = now
+            )
+        )
+        database.collaborationDao().insertMessage(
+            MessageEntity(
+                id = UUID.randomUUID().toString(),
+                scope = MessageScope.OPS,
+                scopeId = projectId,
+                authorId = "emp_scope_guard",
+                content = reason,
+                createdAt = now
+            )
+        )
+    }
+
+    private suspend fun isExecutionPaused(projectId: String): Boolean {
+        val companyPaused = database.storageDao().getSetting(KEY_COMPANY_PAUSED) == "true"
+        if (companyPaused) return true
+        val projPausedFlag = database.storageDao().getSetting("$KEY_PROJECT_PAUSED_PREFIX$projectId") == "true"
+        if (projPausedFlag) return true
+        val latestProj = database.projectDao().getProject(projectId)
+        return latestProj?.status == ProjectStatus.PAUSED || latestProj?.status == ProjectStatus.STOPPED
+    }
+
+    private suspend fun compactHistoryInPlace(
+        history: MutableList<ChatMessage>,
+        employeeRoutes: ResolvedEmployeeRoutes
+    ) {
+        if (history.size <= 4) return
+        val toCompact = history.subList(0, history.size - 2).toList()
+        val tail = history.takeLast(2)
+
+        val transcript = toCompact.joinToString("\n") { msg ->
+            val body = msg.parts.joinToString(" ") { p ->
+                when (p) {
+                    is Part.Text -> p.text
+                    is Part.ToolCall -> "[ToolCall ${p.name}: ${p.argumentsJson}]"
+                    is Part.ToolResult -> "[ToolResult ${p.name}: ${p.content.take(300)}]"
+                    is Part.File -> "[File ${p.name}]"
+                    is Part.Image -> "[Image]"
+                }
+            }
+            "${msg.role}: ${body.take(400)}"
+        }
+
+        val summary = summarizeWithUtilityModel(transcript, employeeRoutes)
+            ?: "Compacted prior steps (${toCompact.size} messages):\n${transcript.take(1200)}"
+
+        history.clear()
+        history.add(ChatMessage(MessageRole.USER, listOf(Part.Text(summary))))
+        history.addAll(tail)
+    }
+
+    private suspend fun summarizeWithUtilityModel(
+        transcript: String,
+        fallbackRoutes: ResolvedEmployeeRoutes
+    ): String? {
+        val utility = providerRepository.observeUtilityModel().first()
+        val uProv = utility.providerId?.trim().orEmpty()
+        val uModel = utility.modelId?.trim().orEmpty()
+        val routes = if (uProv.isNotEmpty() && uModel.isNotEmpty()) {
+            ResolvedEmployeeRoutes(
+                primary = ModelRoute(uProv, uModel),
+                fallback = fallbackRoutes.primary,
+                temperature = 0.1
+            )
+        } else {
+            fallbackRoutes
+        }
+
+        val sb = StringBuilder()
+        runCatching {
+            fallbackExecutor.execute(
+                routes = routes,
+                requestFactory = { route ->
+                    LlmRequest(
+                        model = route.modelId,
+                        messages = listOf(
+                            ChatMessage(
+                                MessageRole.SYSTEM,
+                                listOf(Part.Text("Summarize the execution transcript concisely, preserving exact numbers, facts, file paths, decisions, and open questions."))
+                            ),
+                            ChatMessage(MessageRole.USER, listOf(Part.Text(transcript.take(4000))))
+                        ),
+                        temperature = 0.1
+                    )
+                }
+            ).collect { ev ->
+                if (ev is StreamEvent.TextDelta) sb.append(ev.text)
+            }
+        }
+        return sb.toString().trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun parseStructuredToolFallback(raw: String, step: Int): List<Part.ToolCall> {
+        val candidate = extractJsonObject(raw) ?: return emptyList()
+        val parsed = runCatching { json.decodeFromString<StructuredFallbackAction>(candidate) }.getOrNull()
+            ?: return emptyList()
+        if (!parsed.action.equals("tool_call", ignoreCase = true) || parsed.tool.isBlank()) {
+            return emptyList()
+        }
+        return listOf(
+            Part.ToolCall(
+                id = "fallback_call_$step",
+                name = parsed.tool.trim(),
+                argumentsJson = parsed.arguments?.toString() ?: "{}"
+            )
+        )
+    }
+
+    private fun extractStructuredFinalAnswer(raw: String, usedFallback: Boolean): String {
+        if (!usedFallback) return raw
+        val candidate = extractJsonObject(raw) ?: return raw
+        val parsed = runCatching { json.decodeFromString<StructuredFallbackAction>(candidate) }.getOrNull()
+        return if (parsed != null && parsed.action.equals("final", ignoreCase = true) && parsed.answer.isNotBlank()) {
+            parsed.answer
+        } else {
+            raw
+        }
+    }
+
+    private fun extractJsonObject(raw: String): String? {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        return if (start >= 0 && end > start) raw.substring(start, end + 1) else null
+    }
+
+    private fun buildBriefAndPlanSummary(project: ProjectEntity): String {
+        val brief = project.briefJson?.let { runCatching { json.decodeFromString<ProjectBrief>(it) }.getOrNull() }
+        val plan = project.planJson?.let { runCatching { json.decodeFromString<ProjectPlanDto>(it) }.getOrNull() }
+        return buildString {
+            appendLine("Project: ${project.title} (Language: ${project.language})")
+            if (brief != null) {
+                appendLine("Objective: ${brief.objective}")
+                if (brief.deliverables.isNotEmpty()) {
+                    appendLine("Deliverables: ${brief.deliverables.joinToString(", ")}")
+                }
+            }
+            if (plan != null) {
+                appendLine("Plan Summary: ${plan.summary}")
+            }
+        }.trim()
+    }
+
+    private suspend fun loadDependencyOutputs(
+        projectId: String,
+        taskId: String
+    ): List<DependencyOutputSummary> {
+        val deps = database.projectDao().getDependenciesForTask(taskId)
+        if (deps.isEmpty()) return emptyList()
+        val filesByTask = database.storageDao().observeFileRecords(projectId).first()
+            .groupBy { it.taskId }
+
+        return deps.mapNotNull { dep ->
+            val predTask = database.projectDao().getTask(dep.dependsOnTaskId) ?: return@mapNotNull null
+            val predFiles = filesByTask[predTask.id].orEmpty()
+            val resultSummary = predTask.resultJson?.let { raw ->
+                runCatching { json.decodeFromString<TaskResultPayload>(raw).summary }.getOrNull()
+            } ?: "Completed upstream task '${predTask.title}'"
+            if (predFiles.isNotEmpty()) {
+                val latestFile = predFiles.maxByOrNull { it.version }!!
+                DependencyOutputSummary(
+                    fileName = latestFile.path,
+                    version = latestFile.version,
+                    summary = resultSummary
+                )
+            } else {
+                DependencyOutputSummary(
+                    fileName = "${predTask.id}_result.json",
+                    version = 1,
+                    summary = resultSummary
+                )
+            }
+        }
+    }
+}

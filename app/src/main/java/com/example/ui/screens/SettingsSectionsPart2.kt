@@ -1,0 +1,367 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PauseCircle
+import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.domain.models.CompanyLimitsConfig
+import com.example.ui.theme.AppStrings
+import java.util.Locale
+
+@Composable
+fun LimitsAndPauseSection(
+    strings: AppStrings,
+    limits: CompanyLimitsConfig,
+    onSaveLimits: (CompanyLimitsConfig) -> Unit,
+    onToggleCompanyPaused: (Boolean) -> Unit
+) {
+    var concurrentText by remember(limits) { mutableStateOf(limits.concurrentTasks.toString()) }
+    var maxStepsText by remember(limits) { mutableStateOf(limits.maxStepsPerTask.toString()) }
+    var maxRoundsText by remember(limits) { mutableStateOf(limits.maxMeetingRounds.toString()) }
+    var projBudgetText by remember(limits) { mutableStateOf(String.format(Locale.US, "%.2f", limits.defaultProjectBudgetUsd)) }
+    var empBudgetText by remember(limits) { mutableStateOf(String.format(Locale.US, "%.2f", limits.perEmployeeBudgetUsd)) }
+    var reworkMaxText by remember(limits) { mutableStateOf(limits.maxReworkCycles.toString()) }
+
+    LaunchedEffect(limits) {
+        concurrentText = limits.concurrentTasks.toString()
+        maxStepsText = limits.maxStepsPerTask.toString()
+        maxRoundsText = limits.maxMeetingRounds.toString()
+        projBudgetText = String.format(Locale.US, "%.2f", limits.defaultProjectBudgetUsd)
+        empBudgetText = String.format(Locale.US, "%.2f", limits.perEmployeeBudgetUsd)
+        reworkMaxText = limits.maxReworkCycles.toString()
+    }
+
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Speed, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(strings.limitsCardTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        strings.limitsCardSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.PauseCircle, null, tint = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(strings.companyPausedLabel, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            strings.companyPausedSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = limits.companyPaused,
+                    onCheckedChange = onToggleCompanyPaused,
+                    modifier = Modifier.testTag("switch_company_paused")
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = concurrentText,
+                    onValueChange = { concurrentText = it },
+                    label = { Text(strings.limitConcurrentTasksLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_limit_concurrent")
+                )
+                OutlinedTextField(
+                    value = maxStepsText,
+                    onValueChange = { maxStepsText = it },
+                    label = { Text(strings.limitMaxStepsLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_limit_steps")
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = maxRoundsText,
+                    onValueChange = { maxRoundsText = it },
+                    label = { Text(strings.limitMaxMeetingRoundsLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_limit_rounds")
+                )
+                OutlinedTextField(
+                    value = reworkMaxText,
+                    onValueChange = { reworkMaxText = it },
+                    label = { Text(strings.limitReworkMaxLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_limit_rework")
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = projBudgetText,
+                    onValueChange = { projBudgetText = it },
+                    label = { Text(strings.limitProjectBudgetLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_limit_proj_budget")
+                )
+                OutlinedTextField(
+                    value = empBudgetText,
+                    onValueChange = { empBudgetText = it },
+                    label = { Text(strings.limitEmployeeBudgetLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_limit_emp_budget")
+                )
+            }
+
+            Button(
+                onClick = {
+                    val updated = limits.copy(
+                        concurrentTasks = concurrentText.toIntOrNull() ?: limits.concurrentTasks,
+                        maxStepsPerTask = maxStepsText.toIntOrNull() ?: limits.maxStepsPerTask,
+                        maxMeetingRounds = maxRoundsText.toIntOrNull() ?: limits.maxMeetingRounds,
+                        defaultProjectBudgetUsd = projBudgetText.toDoubleOrNull() ?: limits.defaultProjectBudgetUsd,
+                        perEmployeeBudgetUsd = empBudgetText.toDoubleOrNull() ?: limits.perEmployeeBudgetUsd,
+                        maxReworkCycles = reworkMaxText.toIntOrNull() ?: limits.maxReworkCycles
+                    )
+                    onSaveLimits(updated)
+                },
+                modifier = Modifier.testTag("save_limits_button")
+            ) {
+                Icon(Icons.Outlined.Save, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(strings.saveLimitsBtn)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SecurityAuditPortabilitySection(
+    strings: AppStrings,
+    biometricEnabled: Boolean,
+    onToggleBiometric: (Boolean) -> Unit,
+    onOpenAuditDashboard: () -> Unit,
+    onExportZip: (Context, Uri) -> Unit,
+    onImportZip: (Context, Uri) -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var hasNotifPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+        onShowMessage(
+            if (granted) "Notifications enabled." else "Notifications permission denied; alerts remain visible in Ops Room."
+        )
+    }
+
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) onExportZip(context, uri)
+    }
+
+    val importZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportZip(context, uri)
+    }
+
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Security, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(strings.securityPortabilityTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        strings.securityPortabilitySubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.NotificationsActive, null, tint = MaterialTheme.colorScheme.secondary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.notificationsPermLabel, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    OutlinedButton(
+                        enabled = !hasNotifPermission,
+                        onClick = { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                        modifier = Modifier.testTag("grant_notifications_button")
+                    ) {
+                        Text(if (hasNotifPermission) "OK" else strings.grantNotificationsBtn)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Fingerprint, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(strings.biometricLockLabel, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            strings.biometricLockSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = biometricEnabled,
+                    onCheckedChange = { wantEnable ->
+                        if (wantEnable) {
+                            val canAuth = BiometricManager.from(context).canAuthenticate(
+                                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                            )
+                            if (canAuth == BiometricManager.BIOMETRIC_SUCCESS) {
+                                onToggleBiometric(true)
+                            } else {
+                                onShowMessage("No biometric or device PIN/pattern credential enrolled on this device.")
+                            }
+                        } else {
+                            onToggleBiometric(false)
+                        }
+                    },
+                    modifier = Modifier.testTag("switch_biometric_lock")
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onOpenAuditDashboard,
+                    modifier = Modifier.testTag("open_audit_dashboard_button")
+                ) {
+                    Icon(Icons.Outlined.Analytics, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.openAuditDashboardBtn)
+                }
+                OutlinedButton(
+                    onClick = { exportZipLauncher.launch("ai_company_backup.zip") },
+                    modifier = Modifier.testTag("export_zip_button")
+                ) {
+                    Icon(Icons.Outlined.Archive, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.exportCompanyZipBtn)
+                }
+                OutlinedButton(
+                    onClick = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                    modifier = Modifier.testTag("import_zip_button")
+                ) {
+                    Icon(Icons.Outlined.Unarchive, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.importCompanyZipBtn)
+                }
+            }
+
+            Text(
+                text = strings.keysExcludedNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

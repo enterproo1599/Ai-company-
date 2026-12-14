@@ -1,0 +1,71 @@
+package com.example.data.room
+
+import androidx.room.Database
+import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
+import com.example.data.room.dao.CollaborationDao
+import com.example.data.room.dao.OrganizationDao
+import com.example.data.room.dao.ProjectDao
+import com.example.data.room.dao.ProviderDao
+import com.example.data.room.dao.StorageDao
+import com.example.data.room.entity.ApprovalEntity
+import com.example.data.room.entity.AttachmentEntity
+import com.example.data.room.entity.AuditLogEntity
+import com.example.data.room.entity.ChangeRequestEntity
+import com.example.data.room.entity.DepartmentEntity
+import com.example.data.room.entity.EmployeeEntity
+import com.example.data.room.entity.EmployeeMemoryEntity
+import com.example.data.room.entity.EmployeeMemoryFtsEntity
+import com.example.data.room.entity.FileRecordEntity
+import com.example.data.room.entity.KnowledgeChunkEntity
+import com.example.data.room.entity.KnowledgeChunkFtsEntity
+import com.example.data.room.entity.KnowledgeDocEntity
+import com.example.data.room.entity.MeetingEntity
+import com.example.data.room.entity.MessageEntity
+import com.example.data.room.entity.ModelInfoEntity
+import com.example.data.room.entity.ProjectEntity
+import com.example.data.room.entity.ProviderEntity
+import com.example.data.room.entity.ReviewEntity
+import com.example.data.room.entity.SettingEntity
+import com.example.data.room.entity.TaskDependencyEntity
+import com.example.data.room.entity.TaskEntity
+import com.example.data.room.entity.UsageRecordEntity
+import com.example.data.room.entity.VoteEntity
+
+@Database(
+    entities = [
+        ProviderEntity::class,
+        ModelInfoEntity::class,
+        DepartmentEntity::class,
+        EmployeeEntity::class,
+        EmployeeMemoryEntity::class,
+        EmployeeMemoryFtsEntity::class,
+        ProjectEntity::class,
+        TaskEntity::class,
+        TaskDependencyEntity::class,
+        MessageEntity::class,
+        MeetingEntity::class,
+        VoteEntity::class,
+        ReviewEntity::class,
+        ApprovalEntity::class,
+        ChangeRequestEntity::class,
+        AttachmentEntity::class,
+        FileRecordEntity::class,
+        KnowledgeDocEntity::class,
+        KnowledgeChunkEntity::class,
+        KnowledgeChunkFtsEntity::class,
+        AuditLogEntity::class,
+        UsageRecordEntity::class,
+        SettingEntity::class
+    ],
+    version = 2,
+    exportSchema = true
+)
+@TypeConverters(RoomConverters::class)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun providerDao(): ProviderDao
+    abstract fun organizationDao(): OrganizationDao
+    abstract fun projectDao(): ProjectDao
+    abstract fun collaborationDao(): CollaborationDao
+    abstract fun storageDao(): StorageDao
+}
