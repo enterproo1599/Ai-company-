@@ -62,7 +62,7 @@ val databaseModule = module {
             androidContext(),
             AppDatabase::class.java,
             "ai_company.db"
-        ).addMigrations(AppDatabaseMigrations.MIGRATION_1_2).build()
+        ).addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3).build()
     }
     single { get<AppDatabase>().providerDao() }
     single { get<AppDatabase>().organizationDao() }

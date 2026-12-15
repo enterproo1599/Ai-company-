@@ -490,8 +490,10 @@ class AgentTurnLoop(
         project: ProjectEntity,
         task: TaskEntity
     ): String? {
-        if (!project.planLocked) return null
-        val plan = project.planJson?.let { raw ->
+        val latestProj = database.projectDao().getProject(project.id) ?: project
+        if (!latestProj.planLocked) return null
+        if (task.id.contains("_sub_")) return null
+        val plan = latestProj.planJson?.let { raw ->
             runCatching { json.decodeFromString<ProjectPlanDto>(raw) }.getOrNull()
         }
         val approvedCrTaskIds = database.projectDao().observeChangeRequests(project.id).first()

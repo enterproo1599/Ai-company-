@@ -317,17 +317,10 @@ class Phase4AutonomousAndSelfHealingTest {
                 val url = req.url.toString()
 
                 when {
-                    Regex("""Task ID: t_split_sub_1(?![_a-zA-Z0-9])""").containsMatchIn(body) ||
-                        Regex("""Task ID: t_split_sub_2(?![_a-zA-Z0-9])""").containsMatchIn(body) -> {
-                        openAiOk(req, "Subtask completed successfully.")
-                    }
+                    // t_split monolith fails until split into t_split_sub_1 and t_split_sub_2
                     Regex("""Task ID: t_split(?![_a-zA-Z0-9])""").containsMatchIn(body) -> {
-                        val att = failAttempts.incrementAndGet()
-                        if (att <= 2) {
-                            openAiError(req, 400, "Context length exceeded (attempt $att)")
-                        } else {
-                            openAiOk(req, "Completed successfully after self-healing.")
-                        }
+                        failAttempts.incrementAndGet()
+                        openAiError(req, 400, "Context length exceeded for monolith task")
                     }
                     // Route failover test task "t_failover": fails on p1 (primary.test), succeeds on p2 (backup.test)
                     Regex("""Task ID: t_failover(?![_a-zA-Z0-9])""").containsMatchIn(body) && url.contains("primary.test") -> {
@@ -399,6 +392,8 @@ class Phase4AutonomousAndSelfHealingTest {
         db.projectDao().insertDependencies(listOf(TaskDependencyEntity("t_downstream", "t_split")))
 
         val summary = scheduler.runProjectUntilSettled("proj_heal")
+        val allTasksDebug = db.projectDao().getTasksForProject("proj_heal")
+        println("DEBUG_ALL_TASKS: " + allTasksDebug.map { "${it.id}:${it.status}:reason=${it.blockedReason}" })
         assertEquals(0, summary.blockedCount)
         assertEquals(0, summary.pendingBacklogCount)
 

@@ -98,9 +98,9 @@ class AppDatabaseMigrationTest {
         }
         v1OpenHelper.close()
 
-        // Open with Room v2 + MIGRATION_1_2; Room validates every table, column, FK, index, and FTS4 table.
+        // Open with Room v3 + MIGRATION_1_2 + MIGRATION_2_3; Room validates every table, column, FK, index, and FTS4 table.
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2)
+            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
 
@@ -126,7 +126,7 @@ class AppDatabaseMigrationTest {
         dbFile.delete()
 
         val db1 = Room.databaseBuilder(context, AppDatabase::class.java, "persistence-test.db")
-            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2)
+            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
 
@@ -195,7 +195,7 @@ class AppDatabaseMigrationTest {
         db1.close()
 
         val db2 = Room.databaseBuilder(context, AppDatabase::class.java, "persistence-test.db")
-            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2)
+            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
 

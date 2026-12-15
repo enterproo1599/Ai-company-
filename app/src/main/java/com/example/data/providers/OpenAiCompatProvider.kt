@@ -92,7 +92,14 @@ class OpenAiCompatProvider(
                     parser.parseNonStreamingResponse(body).forEach { trySend(it) }
                 },
                 onFailure = { ex ->
-                    trySend(StreamEvent.Error(ex.message ?: "Request failed"))
+                    val code = (ex as? HttpStatusException)?.code
+                    trySend(
+                        StreamEvent.Error(
+                            message = ex.message ?: "Request failed",
+                            code = code,
+                            retryable = code != null && RetryPolicy.isRetryableStatus(code)
+                        )
+                    )
                 }
             )
             close()

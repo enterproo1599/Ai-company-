@@ -34,8 +34,8 @@ jobs:
       - name: Run Unit & Robolectric Tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Build APKs (Debug & Release)
+        run: ./gradlew assembleDebug assembleRelease --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
@@ -43,4 +43,12 @@ jobs:
           name: AI-Company-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Company-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: ignore
           retention-days: 30
