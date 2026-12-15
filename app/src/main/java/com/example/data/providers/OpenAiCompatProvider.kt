@@ -201,10 +201,20 @@ class OpenAiCompatProvider(
             dataArray.mapNotNull { el ->
                 val obj = el.jsonObject
                 val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                val reportedContext = listOf("context_length", "max_model_len", "context_window")
+                    .firstNotNullOfOrNull { key ->
+                        obj[key]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                    }
+                    ?.takeIf { it >= 1024 }
+                val effectiveCaps = if (reportedContext != null) {
+                    capabilities.copy(contextWindow = reportedContext)
+                } else {
+                    capabilities
+                }
                 ModelInfo(
                     id = id,
                     displayName = id,
-                    capabilities = capabilities
+                    capabilities = effectiveCaps
                 )
             }.sortedBy { it.id }
         }

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.room.Room
+import com.example.data.providers.ProviderCircuitBreaker
 import com.example.data.providers.ProviderHttpClientFactory
 import com.example.data.providers.ProviderRateLimiter
 import com.example.data.repositories.OrganizationRepositoryImpl
@@ -79,18 +80,22 @@ val securityModule = module {
 val networkModule = module {
     single { ProviderHttpClientFactory.create() }
     single { ProviderRateLimiter() }
+    single { ProviderCircuitBreaker() }
 }
 
 val repositoryModule = module {
     single<SettingsRepository> { SettingsRepositoryImpl(get()) }
-    single<ProviderRepository> { ProviderRepositoryImpl(get(), get(), get(), get(), get()) }
+    single { com.example.data.providers.CapabilityProbeService() }
+    single<ProviderRepository> { ProviderRepositoryImpl(get(), get(), get(), get(), get(), get()) }
     single<OrganizationRepository> { OrganizationRepositoryImpl(get(), get(), get()) }
     single<ProjectRepository> { ProjectRepositoryImpl(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }
 
 val domainModule = module {
-    single { EmployeeModelResolver(get(), get()) }
-    single { FallbackLlmExecutor(get()) }
+    single { com.example.domain.usecases.ProviderRouter(get(), get(), get(), get(), get(), get()) }
+    single { com.example.domain.usecases.RoutingSlashCommandHandler(get(), get(), get(), get()) }
+    single { EmployeeModelResolver(get(), get(), get()) }
+    single { FallbackLlmExecutor(get(), get(), get()) }
     single { WorkspaceManager(File(androidContext().filesDir, "ai_company_workspace"), get()) }
     single { KnowledgeBaseManager(get()) }
     single { FileReaders() }
@@ -145,9 +150,9 @@ val domainModule = module {
     single<TaskReviewHook> { get<RiskBasedReviewEngine>() }
     single { EscalationManager(get(), get()) }
     single { AgentTurnLoop(get(), get(), get(), get(), get(), get()) }
-    single { DagScheduler(get(), get(), get(), get()) }
+    single { DagScheduler(get(), get(), get(), get(), providerRouter = get()) }
     single { com.example.service.BackgroundExecutionController(androidContext(), get(), get(), get()) }
-    single { com.example.domain.usecases.CompanyPortabilityManager(get(), get()) }
+    single { com.example.domain.usecases.CompanyPortabilityManager(get(), get(), get()) }
     single { CeoIntakeAgent(get(), get(), get(), get()) }
     single { CooRoutingAgent(get(), get(), get(), get()) }
     single { PmoPlanningAgent(get(), get(), get(), get()) }
@@ -158,14 +163,15 @@ val domainModule = module {
 val viewModelModule = module {
     viewModel { MainViewModel(get()) }
     viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { PlaygroundViewModel(get(), get()) }
+    viewModel { PlaygroundViewModel(get(), get(), get()) }
     viewModel { CompanyViewModel(get(), get(), get()) }
-    viewModel { EmployeeDmViewModel(get(), get(), get(), get(), get()) }
-    viewModel { CommandViewModel(get(), get()) }
+    viewModel { EmployeeDmViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { CommandViewModel(get(), get(), get()) }
     viewModel { PlanReviewViewModel(get(), get()) }
     viewModel { MeetingsViewModel(get(), get(), get(), get()) }
     viewModel { com.example.ui.screens.FilesViewModel(get(), get(), get()) }
     viewModel { com.example.ui.screens.AuditLogViewModel(get()) }
+    viewModel { com.example.ui.screens.RoutingViewModel(get(), get(), get(), get(), get(), get()) }
 }
 
 val appModules = listOf(

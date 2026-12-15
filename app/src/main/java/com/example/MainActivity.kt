@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.models.RouteScopeKind
 import com.example.ui.AiCompanyShell
 import com.example.ui.MainViewModel
 import com.example.ui.screens.AuditLogViewModel
@@ -42,6 +43,7 @@ import com.example.ui.screens.FilesViewModel
 import com.example.ui.screens.MeetingsViewModel
 import com.example.ui.screens.PlanReviewViewModel
 import com.example.ui.screens.PlaygroundViewModel
+import com.example.ui.screens.RoutingViewModel
 import com.example.ui.screens.SettingsViewModel
 import com.example.ui.theme.AiCompanyTheme
 import com.example.ui.theme.rememberAppStrings
@@ -96,6 +98,7 @@ class MainActivity : FragmentActivity() {
             val meetingsViewModel: MeetingsViewModel = koinViewModel()
             val filesViewModel: FilesViewModel = koinViewModel()
             val auditLogViewModel: AuditLogViewModel = koinViewModel()
+            val routingViewModel: RoutingViewModel = koinViewModel()
 
             val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
             val dashboardState by settingsViewModel.dashboardState.collectAsStateWithLifecycle()
@@ -107,6 +110,7 @@ class MainActivity : FragmentActivity() {
             val execSummaryText by planReviewViewModel.execSummaryText.collectAsStateWithLifecycle()
             val meetingsState by meetingsViewModel.uiState.collectAsStateWithLifecycle()
             val auditState by auditLogViewModel.uiState.collectAsStateWithLifecycle()
+            val routingState by routingViewModel.uiState.collectAsStateWithLifecycle()
 
             var isSessionUnlocked by remember { mutableStateOf(false) }
             var authError by remember { mutableStateOf<String?>(null) }
@@ -196,6 +200,7 @@ class MainActivity : FragmentActivity() {
                         onDeleteModel = settingsViewModel::deleteModel,
                         onSetDefaultModel = settingsViewModel::setDefaultModel,
                         onSetUtilityModel = settingsViewModel::setUtilityModel,
+                        onProbeModel = settingsViewModel::probeModelCapabilities,
                         onSelectPlaygroundProvider = playgroundViewModel::selectProvider,
                         onSelectPlaygroundModel = playgroundViewModel::selectModel,
                         onAttachPlaygroundImage = playgroundViewModel::attachImage,
@@ -281,7 +286,34 @@ class MainActivity : FragmentActivity() {
                         onExportZip = settingsViewModel::exportCompanyZip,
                         onImportZip = settingsViewModel::importCompanyZip,
                         onShowSettingsMessage = settingsViewModel::emitMessage,
-                        onRunDemoProject = commandViewModel::runDemoProject
+                        onRunDemoProject = commandViewModel::runDemoProject,
+                        routingState = routingState,
+                        routingEvents = routingViewModel.events,
+                        onSelectRoutingProfile = routingViewModel::setRoutingProfile,
+                        onQuickSwitchRoute = { scope, scopeId, providerId, modelId ->
+                            when (scope) {
+                                RouteScopeKind.COMPANY_DEFAULT -> routingViewModel.switchDefault(providerId, modelId)
+                                RouteScopeKind.UTILITY -> routingViewModel.switchUtility(providerId, modelId)
+                                RouteScopeKind.DEPARTMENT -> if (!scopeId.isNullOrBlank()) {
+                                    routingViewModel.switchDepartment(scopeId, providerId, modelId)
+                                }
+                                RouteScopeKind.EMPLOYEE -> if (!scopeId.isNullOrBlank()) {
+                                    routingViewModel.switchEmployee(scopeId, providerId, modelId)
+                                }
+                                RouteScopeKind.PROJECT -> if (!scopeId.isNullOrBlank()) {
+                                    routingViewModel.switchProject(scopeId, providerId, modelId)
+                                }
+                                RouteScopeKind.TASK -> Unit
+                            }
+                        },
+                        onBulkApplyAllRoutes = routingViewModel::applyToAllActiveEmployees,
+                        onBulkApplyDeptRoutes = routingViewModel::applyToDepartmentEmployees,
+                        onResetAllRouteOverrides = routingViewModel::resetAllOverrides,
+                        onUndoRouteSwitch = routingViewModel::undoLastSwitch,
+                        onResetCircuitBreaker = routingViewModel::resetCircuitBreaker,
+                        onResetAllCircuits = routingViewModel::resetAllCircuits,
+                        onSaveProviderRateLimit = routingViewModel::saveRateLimit,
+                        onClearScopeOverride = routingViewModel::clearScopeOverride
                     )
                 }
             }

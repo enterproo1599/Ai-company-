@@ -16,5 +16,7 @@ data class EmployeeModelConfig(
 data class ResolvedEmployeeRoutes(
     val primary: ModelRoute? = null,
     val fallback: ModelRoute? = null,
-    val temperature: Double = 0.4
+    val temperature: Double = 0.4,
+    val candidates: List<ModelRoute> = listOfNotNull(primary, fallback).distinct(),
+    val routeReason: String = ""
 )

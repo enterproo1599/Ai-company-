@@ -38,6 +38,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.example.domain.usecases.CompanyPortabilityManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +72,11 @@ fun LimitsAndPauseSection(
     var maxRoundsText by remember(limits) { mutableStateOf(limits.maxMeetingRounds.toString()) }
     var projBudgetText by remember(limits) { mutableStateOf(String.format(Locale.US, "%.2f", limits.defaultProjectBudgetUsd)) }
     var empBudgetText by remember(limits) { mutableStateOf(String.format(Locale.US, "%.2f", limits.perEmployeeBudgetUsd)) }
+    var taskBudgetText by remember(limits) { mutableStateOf(String.format(Locale.US, "%.2f", limits.perTaskBudgetUsd)) }
+    var dailyCapText by remember(limits) { mutableStateOf(String.format(Locale.US, "%.2f", limits.dailySpendCapUsd)) }
     var reworkMaxText by remember(limits) { mutableStateOf(limits.maxReworkCycles.toString()) }
+    var reviewAvgText by remember(limits) { mutableStateOf(String.format(Locale.US, "%.1f", limits.reviewPassAvgThreshold)) }
+    var reviewMinText by remember(limits) { mutableStateOf(limits.reviewPassMinScore.toString()) }
 
     LaunchedEffect(limits) {
         concurrentText = limits.concurrentTasks.toString()
@@ -75,7 +84,11 @@ fun LimitsAndPauseSection(
         maxRoundsText = limits.maxMeetingRounds.toString()
         projBudgetText = String.format(Locale.US, "%.2f", limits.defaultProjectBudgetUsd)
         empBudgetText = String.format(Locale.US, "%.2f", limits.perEmployeeBudgetUsd)
+        taskBudgetText = String.format(Locale.US, "%.2f", limits.perTaskBudgetUsd)
+        dailyCapText = String.format(Locale.US, "%.2f", limits.dailySpendCapUsd)
         reworkMaxText = limits.maxReworkCycles.toString()
+        reviewAvgText = String.format(Locale.US, "%.1f", limits.reviewPassAvgThreshold)
+        reviewMinText = limits.reviewPassMinScore.toString()
     }
 
     Card(
@@ -122,6 +135,40 @@ fun LimitsAndPauseSection(
                     checked = limits.companyPaused,
                     onCheckedChange = onToggleCompanyPaused,
                     modifier = Modifier.testTag("switch_company_paused")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = strings.autoApprovePlansSettingLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = limits.autoApprovePlans,
+                    onCheckedChange = { onSaveLimits(limits.copy(autoApprovePlans = it)) },
+                    modifier = Modifier.testTag("switch_auto_approve_plans")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = strings.requireFinalSignOffLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = limits.requireFinalSignOff,
+                    onCheckedChange = { onSaveLimits(limits.copy(requireFinalSignOff = it)) },
+                    modifier = Modifier.testTag("switch_require_final_signoff")
                 )
             }
 
@@ -182,6 +229,44 @@ fun LimitsAndPauseSection(
                 )
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = taskBudgetText,
+                    onValueChange = { taskBudgetText = it },
+                    label = { Text(strings.limitPerTaskBudgetLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_limit_task_budget")
+                )
+                OutlinedTextField(
+                    value = dailyCapText,
+                    onValueChange = { dailyCapText = it },
+                    label = { Text(strings.limitDailySpendCapLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_limit_daily_cap")
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = reviewAvgText,
+                    onValueChange = { reviewAvgText = it },
+                    label = { Text(strings.reviewPassAvgLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_limit_review_avg")
+                )
+                OutlinedTextField(
+                    value = reviewMinText,
+                    onValueChange = { reviewMinText = it },
+                    label = { Text(strings.reviewPassMinLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_limit_review_min")
+                )
+            }
+
             Button(
                 onClick = {
                     val updated = limits.copy(
@@ -190,7 +275,11 @@ fun LimitsAndPauseSection(
                         maxMeetingRounds = maxRoundsText.toIntOrNull() ?: limits.maxMeetingRounds,
                         defaultProjectBudgetUsd = projBudgetText.toDoubleOrNull() ?: limits.defaultProjectBudgetUsd,
                         perEmployeeBudgetUsd = empBudgetText.toDoubleOrNull() ?: limits.perEmployeeBudgetUsd,
-                        maxReworkCycles = reworkMaxText.toIntOrNull() ?: limits.maxReworkCycles
+                        perTaskBudgetUsd = taskBudgetText.toDoubleOrNull() ?: limits.perTaskBudgetUsd,
+                        dailySpendCapUsd = dailyCapText.toDoubleOrNull() ?: limits.dailySpendCapUsd,
+                        maxReworkCycles = reworkMaxText.toIntOrNull() ?: limits.maxReworkCycles,
+                        reviewPassAvgThreshold = reviewAvgText.toDoubleOrNull() ?: limits.reviewPassAvgThreshold,
+                        reviewPassMinScore = reviewMinText.toIntOrNull() ?: limits.reviewPassMinScore
                     )
                     onSaveLimits(updated)
                 },
@@ -211,11 +300,17 @@ fun SecurityAuditPortabilitySection(
     biometricEnabled: Boolean,
     onToggleBiometric: (Boolean) -> Unit,
     onOpenAuditDashboard: () -> Unit,
-    onExportZip: (Context, Uri) -> Unit,
-    onImportZip: (Context, Uri) -> Unit,
+    onExportZip: (Context, Uri, String?) -> Unit,
+    onImportZip: (Context, Uri, String?) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    var showExportDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var includeEncryptedKeys by remember { mutableStateOf(false) }
+    var exportPassphrase by remember { mutableStateOf("") }
+    var importPassphrase by remember { mutableStateOf("") }
+
     var hasNotifPermission by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -236,13 +331,22 @@ fun SecurityAuditPortabilitySection(
     val exportZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
-        if (uri != null) onExportZip(context, uri)
+        if (uri != null) {
+            val pass = if (includeEncryptedKeys) exportPassphrase.trim() else null
+            onExportZip(context, uri, pass)
+            exportPassphrase = ""
+            includeEncryptedKeys = false
+        }
     }
 
     val importZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) onImportZip(context, uri)
+        if (uri != null) {
+            val pass = importPassphrase.trim().ifBlank { null }
+            onImportZip(context, uri, pass)
+            importPassphrase = ""
+        }
     }
 
     Card(
@@ -340,7 +444,7 @@ fun SecurityAuditPortabilitySection(
                     Text(strings.openAuditDashboardBtn)
                 }
                 OutlinedButton(
-                    onClick = { exportZipLauncher.launch("ai_company_backup.zip") },
+                    onClick = { showExportDialog = true },
                     modifier = Modifier.testTag("export_zip_button")
                 ) {
                     Icon(Icons.Outlined.Archive, null, Modifier.size(18.dp))
@@ -348,7 +452,7 @@ fun SecurityAuditPortabilitySection(
                     Text(strings.exportCompanyZipBtn)
                 }
                 OutlinedButton(
-                    onClick = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                    onClick = { showImportDialog = true },
                     modifier = Modifier.testTag("import_zip_button")
                 ) {
                     Icon(Icons.Outlined.Unarchive, null, Modifier.size(18.dp))
@@ -363,5 +467,102 @@ fun SecurityAuditPortabilitySection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+
+    if (showExportDialog) {
+        val passTooShort = includeEncryptedKeys && exportPassphrase.trim().length < CompanyPortabilityManager.MIN_PASSPHRASE_LENGTH
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            title = { Text(strings.exportCompanyZipBtn) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = includeEncryptedKeys,
+                            onCheckedChange = { includeEncryptedKeys = it }
+                        )
+                        Text(
+                            text = "Include passphrase-encrypted API keys (PBKDF2 + AES-GCM)",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (includeEncryptedKeys) {
+                        OutlinedTextField(
+                            value = exportPassphrase,
+                            onValueChange = { exportPassphrase = it },
+                            label = { Text("Backup Passphrase (min ${CompanyPortabilityManager.MIN_PASSPHRASE_LENGTH} chars)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            isError = passTooShort,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(
+                            text = "All API keys and secrets will be strictly excluded from this backup.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !passTooShort,
+                    onClick = {
+                        showExportDialog = false
+                        exportZipLauncher.launch("ai_company_backup.zip")
+                    }
+                ) {
+                    Text(strings.exportCompanyZipBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExportDialog = false }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
+    }
+
+    if (showImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            title = { Text(strings.importCompanyZipBtn) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Leave passphrase blank for key-free backups, or enter the backup passphrase to restore encrypted keys.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = importPassphrase,
+                        onValueChange = { importPassphrase = it },
+                        label = { Text("Key Passphrase (optional)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showImportDialog = false
+                        importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                    }
+                ) {
+                    Text(strings.importCompanyZipBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportDialog = false }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
     }
 }

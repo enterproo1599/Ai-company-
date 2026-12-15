@@ -11,6 +11,9 @@ import com.example.domain.models.ProjectBrief
 import com.example.domain.models.ProjectStatus
 import com.example.domain.repository.PendingAttachment
 import com.example.domain.repository.ProjectRepository
+import com.example.domain.usecases.RoutingSlashCommandHandler
+import com.example.domain.usecases.SlashCommandContext
+import com.example.domain.usecases.SlashCommandOutcome
 import com.example.ui.components.ScreenUiState
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +37,8 @@ data class CommandContentData(
 
 class CommandViewModel(
     private val projectRepository: ProjectRepository,
-    private val demoProjectRunner: com.example.domain.usecases.DemoProjectRunner? = null
+    private val demoProjectRunner: com.example.domain.usecases.DemoProjectRunner? = null,
+    private val routingSlashCommandHandler: RoutingSlashCommandHandler? = null
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -101,6 +105,25 @@ class CommandViewModel(
     ) {
         val clean = rawRequest.trim()
         if (clean.isEmpty()) return
+        if (routingSlashCommandHandler?.isRoutingSlashCommand(clean) == true) {
+            viewModelScope.launch {
+                isProcessing.value = true
+                loadError.value = null
+                when (
+                    val outcome = routingSlashCommandHandler.handleIfCommand(
+                        rawInput = clean,
+                        context = SlashCommandContext.COMMAND_DESK,
+                        activeProjectId = activeProjectId.value
+                    )
+                ) {
+                    is SlashCommandOutcome.Handled -> _events.emit(outcome.message)
+                    is SlashCommandOutcome.Error -> _events.emit(outcome.message)
+                    SlashCommandOutcome.NotACommand -> Unit
+                }
+                isProcessing.value = false
+            }
+            return
+        }
         val metadataLine = buildList {
             if (priority.isNotBlank() && priority != "NORMAL") add("Priority: $priority")
             if (deadline.isNotBlank()) add("Deadline: ${deadline.trim()}")
@@ -109,12 +132,19 @@ class CommandViewModel(
         viewModelScope.launch {
             isProcessing.value = true
             loadError.value = null
-            projectRepository.createProject(enrichedRequest, language.code, attachments)
+            projectRepository.submitProjectAndRunAutonomously(enrichedRequest, language.code, attachments)
                 .onSuccess { projId ->
                     activeProjectId.value = projId
                     pendingQuestions.value = projectRepository.getPendingClarifications(projId)
                     clarificationAnswers.value = emptyMap()
-                    _events.emit("CEO intake complete!")
+                    val proj = projectRepository.getProject(projId)
+                    val msg = when (proj?.status) {
+                        ProjectStatus.CLARIFYING -> "External blocker requires Chairman attention."
+                        ProjectStatus.AWAITING_APPROVAL -> "Plan ready for Chairman approval."
+                        ProjectStatus.DELIVERED -> "Project completed & delivered!"
+                        else -> "Autonomous execution started!"
+                    }
+                    _events.emit(msg)
                 }
                 .onFailure { ex ->
                     loadError.value = ex.message ?: "Failed to submit request"

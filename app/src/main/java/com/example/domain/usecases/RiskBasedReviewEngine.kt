@@ -70,7 +70,11 @@ data class DeterministicReviewVerdict(
  * Any verdict or average returned by the LLM is ignored.
  */
 object ReviewScoreCalculator {
-    fun validateAndCompute(dto: ReviewResponseDto): Result<DeterministicReviewVerdict> = runCatching {
+    fun validateAndCompute(
+        dto: ReviewResponseDto,
+        minAverage: Double = 8.0,
+        minDimensionScore: Int = 6
+    ): Result<DeterministicReviewVerdict> = runCatching {
         val scores = listOf(
             "accuracy" to dto.accuracy,
             "completeness" to dto.completeness,
@@ -82,7 +86,7 @@ object ReviewScoreCalculator {
         }
         val avg = scores.sumOf { it.second } / 4.0
         val minScore = scores.minOf { it.second }
-        val passed = avg >= 8.0 && minScore >= 6
+        val passed = avg >= minAverage - 1e-6 && minScore >= minDimensionScore
         DeterministicReviewVerdict(
             accuracy = dto.accuracy,
             completeness = dto.completeness,
@@ -101,8 +105,8 @@ object ReviewScoreCalculator {
  * - LOW: HEAD only (Utility Model allowed)
  * - MEDIUM: PEER + HEAD
  * - HIGH: PEER + HEAD + QA (emp_cqo, auditing toolTraceJson & workspace files)
- * - Enforces 1 invalid-JSON retry, deterministic scoring (avg >= 8 && min >= 6),
- *   rework loop up to MAX_REWORK_COUNT (2), escalation to Chairman, and memory extraction on Done.
+ * - Enforces 1 invalid-JSON retry, deterministic calibrated scoring (configurable, default avg >= 7.5 & min >= 6),
+ *   configurable rework cycles, escalation to Chairman, and memory extraction on Done.
  */
 class RiskBasedReviewEngine(
     private val database: AppDatabase,
@@ -118,7 +122,11 @@ class RiskBasedReviewEngine(
 
     companion object {
         const val KEY_REWORK_MAX = "limit_rework_max"
+        const val KEY_REVIEW_PASS_AVG = "review_pass_avg_threshold"
+        const val KEY_REVIEW_PASS_MIN = "review_pass_min_threshold"
         const val DEFAULT_REWORK_MAX = 2
+        const val DEFAULT_PASS_AVG_THRESHOLD = 7.5
+        const val DEFAULT_PASS_MIN_SCORE = 6
     }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -138,6 +146,11 @@ class RiskBasedReviewEngine(
         val activeEmployees = allEmployees.filter { it.status == EmployeeStatus.ACTIVE }
         val handbook = organizationRepository.getCompanyHandbook()
 
+        val passAvg = database.storageDao().getSetting(KEY_REVIEW_PASS_AVG)
+            ?.toDoubleOrNull()?.coerceIn(5.0, 9.5) ?: DEFAULT_PASS_AVG_THRESHOLD
+        val passMin = database.storageDao().getSetting(KEY_REVIEW_PASS_MIN)
+            ?.toIntOrNull()?.coerceIn(3, 9) ?: DEFAULT_PASS_MIN_SCORE
+
         val tiers = tiersForRisk(task.riskLevel)
         val tierEntities = mutableListOf<ReviewEntity>()
         val failedDetails = mutableListOf<String>()
@@ -150,7 +163,9 @@ class RiskBasedReviewEngine(
                 task = task,
                 tier = tier,
                 reviewer = reviewer,
-                handbook = handbook
+                handbook = handbook,
+                passAvg = passAvg,
+                passMin = passMin
             )
             if (outcome.isFailure) {
                 val errMsg = outcome.exceptionOrNull()?.message ?: "Review execution failed for ${tier.name}"
@@ -175,7 +190,7 @@ class RiskBasedReviewEngine(
                     ?.joinToString(", ", prefix = "Unverified claims: ")
                     .orEmpty()
                 failedDetails.add(
-                    "[${tier.name} avg=${String.format(Locale.US, "%.1f", result.verdict.average)}, min=${result.verdict.minScore}] $fixText $unverifiedText".trim()
+                    "[${tier.name} avg=${String.format(Locale.US, "%.1f", result.verdict.average)}/${String.format(Locale.US, "%.1f", passAvg)}, min=${result.verdict.minScore}/$passMin] $fixText $unverifiedText".trim()
                 )
             }
         }
@@ -218,15 +233,15 @@ class RiskBasedReviewEngine(
             // Section 6: Save up to 3 short lessons into EmployeeMemory once Done
             saveCompletionMemories(latestTask, verifiedLessons, tierEntities)
 
-            // Check if project has completed all tasks -> Final QA + CEO Sign-off
+            // Check if project has completed all tasks -> Final QA + Auto-Delivery or Sign-off
             finalDeliveryCoordinator.checkAndRunFinalQa(projectId)
         } else {
             val combinedFixes = failedDetails.joinToString(" | ").take(1200)
             val configuredMax = database.storageDao().getSetting(KEY_REWORK_MAX)?.toIntOrNull()
-                ?: TaskStateMachine.MAX_REWORK_COUNT
-            val maxRework = configuredMax.coerceIn(1, TaskStateMachine.MAX_REWORK_COUNT)
+                ?: DEFAULT_REWORK_MAX
+            val maxRework = configuredMax.coerceIn(1, 5)
 
-            val reworkState = TaskStateMachine.requireTransition(TaskStatus.InReview, TaskStatus.Rework)
+            val reworkState = TaskStateMachine.requireTransition(TaskStatus.InReview, TaskStatus.Rework, latestTask.reworkCount, maxRework)
             val newReworkCount = latestTask.reworkCount + 1
             val reworkedTask = latestTask.copy(
                 status = reworkState,
@@ -252,7 +267,7 @@ class RiskBasedReviewEngine(
                         id = UUID.randomUUID().toString(),
                         actor = "review_engine",
                         action = "TASK_REVIEW_REWORK",
-                        detail = "Task '${latestTask.title}' failed review (#$newReworkCount): $combinedFixes",
+                        detail = "Task '${latestTask.title}' failed review (#$newReworkCount/$maxRework): $combinedFixes",
                         createdAt = now
                     )
                 )
@@ -279,7 +294,9 @@ class RiskBasedReviewEngine(
         task: TaskEntity,
         tier: ReviewTier,
         reviewer: EmployeeEntity?,
-        handbook: String
+        handbook: String,
+        passAvg: Double = DEFAULT_PASS_AVG_THRESHOLD,
+        passMin: Int = DEFAULT_PASS_MIN_SCORE
     ): Result<SingleTierOutcome> = runCatching {
         val routes = resolveReviewRoute(project, task, tier, reviewer)
         val resultPayload = task.resultJson?.let { raw ->
@@ -315,6 +332,8 @@ class RiskBasedReviewEngine(
             }
             appendLine("## Review Rules (Appendix A)")
             appendLine("Score each dimension from 1 to 10 (integers): accuracy, completeness, usability, professionalism.")
+            appendLine("Pass threshold: average >= ${String.format(Locale.US, "%.1f", passAvg)} and every score >= $passMin.")
+            appendLine("Calibration: Reward solid, complete work that meets acceptance criteria and matches tool traces/deliverables with 8-10. Only score below threshold and populate fixes when there are genuine factual defects, unverified claims, missing deliverables, or unmet criteria.")
             appendLine("Verify facts, calculations, and URLs against tool traces. Never fabricate scores or verified claims.")
             appendLine("Output ONLY a single valid JSON object matching this exact schema (no markdown, no prose):")
             appendLine("""{"accuracy":8,"completeness":8,"usability":8,"professionalism":8,"fixes":[{"issue":"","requiredChange":""}],"verifiedClaims":["..."],"unverifiedClaims":[]}""")
@@ -367,7 +386,11 @@ class RiskBasedReviewEngine(
             val parsed = parseReviewResponse(raw)
             if (parsed.isSuccess) {
                 val dto = parsed.getOrThrow()
-                val verdictCheck = ReviewScoreCalculator.validateAndCompute(dto)
+                val verdictCheck = ReviewScoreCalculator.validateAndCompute(
+                    dto = dto,
+                    minAverage = passAvg,
+                    minDimensionScore = passMin
+                )
                 if (verdictCheck.isSuccess) {
                     val verdict = verdictCheck.getOrThrow()
                     val entity = ReviewEntity(

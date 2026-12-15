@@ -73,6 +73,11 @@ interface ProviderRepository {
     suspend fun deleteModel(modelEntityId: String)
     suspend fun setDefaultModel(providerId: String, modelId: String)
     suspend fun setUtilityModel(providerId: String, modelId: String)
+    suspend fun probeModelCapabilities(
+        providerId: String,
+        modelId: String,
+        includeVision: Boolean = false
+    ): Result<ModelWithCapabilities>
 
     suspend fun getProviderAdapter(providerId: String, modelId: String? = null): LlmProvider?
     suspend fun recordUsage(

@@ -28,6 +28,11 @@ interface ProjectRepository {
         language: String,
         attachments: List<PendingAttachment> = emptyList()
     ): Result<String>
+    suspend fun submitProjectAndRunAutonomously(
+        rawRequest: String,
+        language: String,
+        attachments: List<PendingAttachment> = emptyList()
+    ): Result<String>
     suspend fun getPendingClarifications(projectId: String): List<ClarifyingQuestionItem>
     suspend fun submitClarificationAnswers(projectId: String, answers: Map<Int, String>): Result<CeoIntakeResult>
     suspend fun executeCooRouting(projectId: String): Result<CooRoutingResult>

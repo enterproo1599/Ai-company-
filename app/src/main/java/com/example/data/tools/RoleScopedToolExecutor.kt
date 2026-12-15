@@ -128,27 +128,30 @@ class RoleScopedToolExecutor(
             RoleToolCatalog.WEB_SEARCH -> {
                 val query = args.str("query")
                 val maxResults = args.int("max_results") ?: 5
-                val res = webSearchTool.search(query, maxResults)
-                if (res.isSuccess) {
-                    val items = res.getOrThrow()
+                val report = webSearchTool.searchResilient(query, maxResults)
+                if (report.items.isNotEmpty()) {
                     val formatted = buildString {
-                        appendLine("Search results for \"$query\":")
-                        items.forEachIndexed { idx, item ->
+                        appendLine("Search results for \"$query\" via ${report.providerUsed}:")
+                        report.items.forEachIndexed { idx, item ->
                             appendLine("${idx + 1}. ${item.title}")
                             appendLine("   URL: ${item.url}")
                             appendLine("   Snippet: ${item.snippet}")
                         }
+                        if (report.attemptedPaths.size > 1) {
+                            appendLine("Search trace: ${report.attemptedPaths.joinToString(" -> ")}")
+                        }
                     }.trim()
                     ToolExecutionOutcome(
-                        source = items.firstOrNull()?.url ?: "web.search",
+                        source = report.items.firstOrNull()?.url ?: "web.search",
                         content = formatted.take(maxOutputChars),
                         success = true
                     )
                 } else {
+                    val trace = report.attemptedPaths.joinToString("; ")
                     ToolExecutionOutcome(
                         source = "web.search",
-                        content = "Search error: ${res.exceptionOrNull()?.message}",
-                        success = false
+                        content = "Web search unavailable for \"$query\" (attempted: $trace). Proceed with available Knowledge Base/workspace data and explicitly note which web lookups were unavailable.",
+                        success = true
                     )
                 }
             }

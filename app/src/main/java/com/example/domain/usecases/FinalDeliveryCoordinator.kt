@@ -174,7 +174,53 @@ class FinalDeliveryCoordinator(
         database.collaborationDao().insertReview(qaReviewOutcome.first)
         val verdict = qaReviewOutcome.second
 
-        if (verdict.passed) {
+        val requireSignOff = database.storageDao().getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_REQUIRE_FINAL_SIGNOFF) == "true"
+
+        if (verdict.passed && !requireSignOff) {
+            val signOffState = ProjectStateMachine.requireTransition(finalReviewStatus, ProjectStatus.AWAITING_SIGNOFF)
+            val deliveredState = ProjectStateMachine.requireTransition(signOffState, ProjectStatus.DELIVERED)
+            val updatedAt = System.currentTimeMillis()
+            database.withTransaction {
+                database.projectDao().upsertProject(project.copy(status = deliveredState))
+                database.projectDao().upsertApproval(
+                    ApprovalEntity(
+                        id = UUID.randomUUID().toString(),
+                        projectId = project.id,
+                        kind = ApprovalKind.SIGN_OFF,
+                        refId = project.id,
+                        status = ApprovalStatus.APPROVED,
+                        requestedAt = updatedAt,
+                        decidedAt = updatedAt,
+                        note = "Auto-delivered: Final QA passed (${String.format(Locale.US, "%.1f", verdict.average)}/10) with autonomous delivery enabled."
+                    )
+                )
+                database.collaborationDao().insertMessage(
+                    MessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        scope = MessageScope.OPS,
+                        scopeId = project.id,
+                        authorId = qaEmployee?.id ?: "emp_cqo",
+                        content = "Project '${project.title}' passed Final QA (${String.format(Locale.US, "%.1f", verdict.average)}/10) and was DELIVERED autonomously.",
+                        createdAt = updatedAt
+                    )
+                )
+                database.storageDao().insertAuditLog(
+                    AuditLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        actor = qaEmployee?.id ?: "emp_cqo",
+                        action = "PROJECT_DELIVERED",
+                        detail = "Autonomously delivered '${project.title}' after Final QA (${verdict.average}/10).",
+                        createdAt = updatedAt
+                    )
+                )
+            }
+            notificationHelper?.notifyProjectCompleted(
+                project.id,
+                "Delivered: ${project.title}",
+                "Final QA passed (${String.format(Locale.US, "%.1f", verdict.average)}/10). Verified deliverables are ready."
+            )
+            return true
+        } else if (verdict.passed) {
             val signOffState = ProjectStateMachine.requireTransition(finalReviewStatus, ProjectStatus.AWAITING_SIGNOFF)
             val updatedAt = System.currentTimeMillis()
             database.withTransaction {
@@ -485,7 +531,15 @@ class FinalDeliveryCoordinator(
             }
             if (parsedDto.isSuccess) {
                 val dto = parsedDto.getOrThrow()
-                val verdictRes = ReviewScoreCalculator.validateAndCompute(dto)
+                val passAvg = database.storageDao().getSetting(RiskBasedReviewEngine.KEY_REVIEW_PASS_AVG)
+                    ?.toDoubleOrNull()?.coerceIn(5.0, 9.5) ?: RiskBasedReviewEngine.DEFAULT_PASS_AVG_THRESHOLD
+                val passMin = database.storageDao().getSetting(RiskBasedReviewEngine.KEY_REVIEW_PASS_MIN)
+                    ?.toIntOrNull()?.coerceIn(3, 9) ?: RiskBasedReviewEngine.DEFAULT_PASS_MIN_SCORE
+                val verdictRes = ReviewScoreCalculator.validateAndCompute(
+                    dto = dto,
+                    minAverage = passAvg,
+                    minDimensionScore = passMin
+                )
                 if (verdictRes.isSuccess) {
                     val verdict = verdictRes.getOrThrow()
                     val entity = ReviewEntity(

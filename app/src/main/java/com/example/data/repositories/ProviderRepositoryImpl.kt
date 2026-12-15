@@ -34,12 +34,16 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import java.util.UUID
 
+import com.example.data.providers.CapabilityProbeService
+import com.example.data.providers.ModelPricingCatalog
+
 class ProviderRepositoryImpl(
     private val providerDao: ProviderDao,
     private val storageDao: StorageDao,
     private val keyVault: KeyVault,
     private val httpClient: OkHttpClient,
-    private val rateLimiter: ProviderRateLimiter
+    private val rateLimiter: ProviderRateLimiter,
+    private val capabilityProbeService: CapabilityProbeService = CapabilityProbeService()
 ) : ProviderRepository {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -256,17 +260,27 @@ class ProviderRepositoryImpl(
         val existingModels = providerDao.observeModelsForProvider(providerId).first()
             .associateBy { it.modelId }
 
+        val provider = providerDao.getProvider(providerId)
         val result = adapter.listModels()
         return result.map { fetched ->
             val entities = fetched.map { info ->
                 val prev = existingModels[info.id]
+                val baseCaps = prev?.let { decodeCapabilities(it.capabilitiesJson) } ?: info.capabilities
+                val resolvedPricing = ModelPricingCatalog.resolveDefaults(
+                    baseUrl = provider?.baseUrl.orEmpty(),
+                    modelId = info.id,
+                    requestedInPrice = prev?.inputPricePer1M ?: info.inputPricePer1M,
+                    requestedOutPrice = prev?.outputPricePer1M ?: info.outputPricePer1M,
+                    requestedCaps = baseCaps
+                )
+                val finalCaps = baseCaps.copy(pricingVerified = resolvedPricing.pricingVerified)
                 ModelInfoEntity(
                     id = prev?.id ?: "${providerId}__${info.id}",
                     providerId = providerId,
                     modelId = info.id,
-                    capabilitiesJson = prev?.capabilitiesJson ?: encodeCapabilities(info.capabilities),
-                    inputPricePer1M = prev?.inputPricePer1M ?: info.inputPricePer1M,
-                    outputPricePer1M = prev?.outputPricePer1M ?: info.outputPricePer1M
+                    capabilitiesJson = encodeCapabilities(finalCaps),
+                    inputPricePer1M = resolvedPricing.inputPricePer1M,
+                    outputPricePer1M = resolvedPricing.outputPricePer1M
                 )
             }
             if (entities.isNotEmpty()) {
@@ -287,15 +301,24 @@ class ProviderRepositoryImpl(
     ) {
         val cleanModelId = modelId.trim()
         if (cleanModelId.isEmpty()) return
+        val provider = providerDao.getProvider(providerId)
         val existing = providerDao.observeModelsForProvider(providerId).first()
             .firstOrNull { it.modelId == cleanModelId }
+        val resolvedPricing = ModelPricingCatalog.resolveDefaults(
+            baseUrl = provider?.baseUrl.orEmpty(),
+            modelId = cleanModelId,
+            requestedInPrice = inputPricePer1M,
+            requestedOutPrice = outputPricePer1M,
+            requestedCaps = capabilities
+        )
+        val finalCaps = capabilities.copy(pricingVerified = resolvedPricing.pricingVerified)
         val entity = ModelInfoEntity(
             id = existing?.id ?: "${providerId}__$cleanModelId",
             providerId = providerId,
             modelId = cleanModelId,
-            capabilitiesJson = encodeCapabilities(capabilities),
-            inputPricePer1M = inputPricePer1M.coerceAtLeast(0.0),
-            outputPricePer1M = outputPricePer1M.coerceAtLeast(0.0)
+            capabilitiesJson = encodeCapabilities(finalCaps),
+            inputPricePer1M = resolvedPricing.inputPricePer1M,
+            outputPricePer1M = resolvedPricing.outputPricePer1M
         )
         providerDao.upsertModels(listOf(entity))
     }
@@ -314,6 +337,74 @@ class ProviderRepositoryImpl(
         storageDao.putSetting(SettingEntity(KEY_UTILITY_MODEL_ID, modelId))
     }
 
+    override suspend fun probeModelCapabilities(
+        providerId: String,
+        modelId: String,
+        includeVision: Boolean
+    ): Result<ModelWithCapabilities> {
+        val provider = providerDao.getProvider(providerId)
+            ?: return Result.failure(IllegalArgumentException("Provider not found"))
+        if (provider.type == ProviderType.VIDEO_ENDPOINT) {
+            return Result.failure(UnsupportedOperationException("Video endpoints are tested via Test Connection"))
+        }
+        val cleanModelId = modelId.trim()
+        if (cleanModelId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Model ID is required for capability probe"))
+        }
+
+        val models = providerDao.observeModelsForProvider(providerId).first()
+        val existing = models.firstOrNull { it.modelId == cleanModelId }
+        val currentCaps = existing?.let { decodeCapabilities(it.capabilitiesJson) }
+            ?: defaultCapabilitiesForType(provider.type)
+        val pricingLookup: (String) -> Pair<Double, Double> = { reqModel ->
+            val found = models.firstOrNull { it.modelId == reqModel }
+            ModelPricingCatalog.sanitizePricePer1M(found?.inputPricePer1M ?: 0.0) to
+                ModelPricingCatalog.sanitizePricePer1M(found?.outputPricePer1M ?: 0.0)
+        }
+
+        val probeResult = capabilityProbeService.probeModel(
+            adapterFactory = { overrideCaps ->
+                buildAdapter(provider, overrideCaps, pricingLookup)
+                    ?: throw IllegalStateException("Unsupported provider type ${provider.type}")
+            },
+            modelId = cleanModelId,
+            currentCaps = currentCaps,
+            includeVision = includeVision
+        )
+
+        return probeResult.map { report ->
+            val resolvedPricing = ModelPricingCatalog.resolveDefaults(
+                baseUrl = provider.baseUrl,
+                modelId = cleanModelId,
+                requestedInPrice = existing?.inputPricePer1M ?: 0.0,
+                requestedOutPrice = existing?.outputPricePer1M ?: 0.0,
+                requestedCaps = report.updatedCapabilities
+            )
+            val persistedCaps = report.updatedCapabilities.copy(
+                pricingVerified = resolvedPricing.pricingVerified
+            )
+            val entity = ModelInfoEntity(
+                id = existing?.id ?: "${providerId}__$cleanModelId",
+                providerId = providerId,
+                modelId = cleanModelId,
+                capabilitiesJson = encodeCapabilities(persistedCaps),
+                inputPricePer1M = resolvedPricing.inputPricePer1M,
+                outputPricePer1M = resolvedPricing.outputPricePer1M
+            )
+            providerDao.upsertModels(listOf(entity))
+            storageDao.insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    actor = "chairman",
+                    action = "CAPABILITY_PROBED",
+                    detail = "${provider.name}/$cleanModelId: ${report.summary}",
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+            ModelWithCapabilities(entity, persistedCaps)
+        }
+    }
+
     override suspend fun getProviderAdapter(providerId: String, modelId: String?): LlmProvider? {
         val provider = providerDao.getProvider(providerId) ?: return null
         if (!provider.enabled) return null
@@ -322,64 +413,83 @@ class ProviderRepositoryImpl(
         val selectedCaps = selectedModel?.let { decodeCapabilities(it.capabilitiesJson) }
         val pricingLookup: (String) -> Pair<Double, Double> = { reqModel ->
             val found = models.firstOrNull { it.modelId == reqModel }
-            (found?.inputPricePer1M ?: 0.0) to (found?.outputPricePer1M ?: 0.0)
+            ModelPricingCatalog.sanitizePricePer1M(found?.inputPricePer1M ?: 0.0) to
+                ModelPricingCatalog.sanitizePricePer1M(found?.outputPricePer1M ?: 0.0)
         }
+        return buildAdapter(provider, selectedCaps, pricingLookup)
+    }
 
-        return when (provider.type) {
-            ProviderType.OPENAI_COMPAT -> OpenAiCompatProvider(
-                provider = provider,
-                keyVault = keyVault,
-                httpClient = httpClient,
-                rateLimiter = rateLimiter,
-                capabilities = selectedCaps ?: ProviderCapabilities(),
-                modelPricingLookup = pricingLookup
-            )
-            ProviderType.OPENAI -> OpenAiProvider(
-                provider = provider,
-                keyVault = keyVault,
-                httpClient = httpClient,
-                rateLimiter = rateLimiter,
-                capabilities = selectedCaps ?: ProviderCapabilities(
-                    streaming = true,
-                    toolCalling = true,
-                    vision = true,
-                    jsonMode = true,
-                    contextWindow = 128_000
-                ),
-                modelPricingLookup = pricingLookup
-            )
-            ProviderType.ANTHROPIC -> AnthropicProvider(
-                provider = provider,
-                keyVault = keyVault,
-                httpClient = httpClient,
-                rateLimiter = rateLimiter,
-                capabilities = selectedCaps ?: ProviderCapabilities(
-                    streaming = true,
-                    toolCalling = true,
-                    vision = true,
-                    jsonMode = false,
-                    contextWindow = 200_000
-                ),
-                modelPricingLookup = pricingLookup
-            )
-            ProviderType.GEMINI -> GeminiProvider(
-                provider = provider,
-                keyVault = keyVault,
-                httpClient = httpClient,
-                rateLimiter = rateLimiter,
-                capabilities = selectedCaps ?: ProviderCapabilities(
-                    streaming = true,
-                    toolCalling = true,
-                    vision = true,
-                    nativeWebSearch = true,
-                    nativeCodeExecution = true,
-                    jsonMode = true,
-                    contextWindow = 1_048_576
-                ),
-                modelPricingLookup = pricingLookup
-            )
-            ProviderType.VIDEO_ENDPOINT -> null
-        }
+    private fun defaultCapabilitiesForType(type: ProviderType): ProviderCapabilities = when (type) {
+        ProviderType.OPENAI_COMPAT -> ProviderCapabilities()
+        ProviderType.OPENAI -> ProviderCapabilities(
+            streaming = true,
+            toolCalling = true,
+            vision = true,
+            jsonMode = true,
+            contextWindow = 128_000
+        )
+        ProviderType.ANTHROPIC -> ProviderCapabilities(
+            streaming = true,
+            toolCalling = true,
+            vision = true,
+            jsonMode = false,
+            contextWindow = 200_000
+        )
+        ProviderType.GEMINI -> ProviderCapabilities(
+            streaming = true,
+            toolCalling = true,
+            vision = true,
+            nativeWebSearch = true,
+            nativeCodeExecution = true,
+            jsonMode = true,
+            contextWindow = 1_048_576
+        )
+        ProviderType.VIDEO_ENDPOINT -> ProviderCapabilities(
+            streaming = false,
+            toolCalling = false,
+            jsonMode = false,
+            videoGeneration = true
+        )
+    }
+
+    private fun buildAdapter(
+        provider: ProviderEntity,
+        selectedCaps: ProviderCapabilities?,
+        pricingLookup: (String) -> Pair<Double, Double>
+    ): LlmProvider? = when (provider.type) {
+        ProviderType.OPENAI_COMPAT -> OpenAiCompatProvider(
+            provider = provider,
+            keyVault = keyVault,
+            httpClient = httpClient,
+            rateLimiter = rateLimiter,
+            capabilities = selectedCaps ?: defaultCapabilitiesForType(provider.type),
+            modelPricingLookup = pricingLookup
+        )
+        ProviderType.OPENAI -> OpenAiProvider(
+            provider = provider,
+            keyVault = keyVault,
+            httpClient = httpClient,
+            rateLimiter = rateLimiter,
+            capabilities = selectedCaps ?: defaultCapabilitiesForType(provider.type),
+            modelPricingLookup = pricingLookup
+        )
+        ProviderType.ANTHROPIC -> AnthropicProvider(
+            provider = provider,
+            keyVault = keyVault,
+            httpClient = httpClient,
+            rateLimiter = rateLimiter,
+            capabilities = selectedCaps ?: defaultCapabilitiesForType(provider.type),
+            modelPricingLookup = pricingLookup
+        )
+        ProviderType.GEMINI -> GeminiProvider(
+            provider = provider,
+            keyVault = keyVault,
+            httpClient = httpClient,
+            rateLimiter = rateLimiter,
+            capabilities = selectedCaps ?: defaultCapabilitiesForType(provider.type),
+            modelPricingLookup = pricingLookup
+        )
+        ProviderType.VIDEO_ENDPOINT -> null
     }
 
     override suspend fun recordUsage(
@@ -398,9 +508,9 @@ class ProviderRepositoryImpl(
                 projectId = projectId,
                 providerId = providerId,
                 model = model,
-                inTokens = inTokens,
-                outTokens = outTokens,
-                costUsd = costUsd,
+                inTokens = inTokens.coerceAtLeast(0),
+                outTokens = outTokens.coerceAtLeast(0),
+                costUsd = ModelPricingCatalog.sanitizeCostUsd(costUsd),
                 createdAt = System.currentTimeMillis()
             )
         )

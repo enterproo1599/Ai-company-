@@ -195,17 +195,17 @@ class DemoProjectRunnerTest {
 
         val projectId = runner.launchDemoProject(AppLanguage.EN).getOrThrow()
 
-        // Wait on real Dispatchers.Default clock for the launched background IO scheduler + Review + Final QA pipeline
+        // Wait on real Dispatchers.Default clock for the launched background IO scheduler + Review + Final QA + Auto-Delivery pipeline
         var status = db.projectDao().getProject(projectId)?.status
         withContext(Dispatchers.Default) {
             repeat(100) {
-                if (status == ProjectStatus.AWAITING_SIGNOFF) return@repeat
+                if (status == ProjectStatus.DELIVERED) return@repeat
                 delay(50)
                 status = db.projectDao().getProject(projectId)?.status
             }
         }
 
-        assertEquals(ProjectStatus.AWAITING_SIGNOFF, status)
+        assertEquals(ProjectStatus.DELIVERED, status)
         val files = workspaceManager.listFiles(projectId)
         assertTrue(files.any { it.path == "exec_summary.md" })
         assertTrue(files.any { it.path == "exec_summary.docx" })

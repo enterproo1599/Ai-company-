@@ -58,6 +58,7 @@ class CeoIntakeAgent(
                     "scopeOut": [string],
                     "deliverables": [string],
                     "successCriteria": [string],
+                    "assumptions": [string],
                     "estimatedBudgetUsd": number
                   } or null,
                   "questions": [
@@ -66,10 +67,16 @@ class CeoIntakeAgent(
                       "question": string,
                       "rationale": string
                     }
-                  ]
+                  ],
+                  "externalBlockers": [string]
                 }
             """.trimIndent())
-            appendLine("If ambiguous or lacking critical details, set isReady = false and provide up to 3 blocking clarifying questions. If clear, set isReady = true and provide the fully populated ProjectBrief with isReady = true and questions = []. Output ONLY valid JSON.")
+            appendLine(
+                "Autonomous Intake Policy: NEVER stall on routine ambiguity (audience, tone, format, timeframe, metrics). " +
+                    "Pick sensible, industry-standard defaults, document them clearly in brief.assumptions, set isReady = true, questions = [], externalBlockers = [], and populate the full ProjectBrief. " +
+                    "ONLY set isReady = false and populate externalBlockers when a true external blocker prevents starting (missing/unreadable required file, denied permissions, or missing credentials). " +
+                    "Output ONLY valid JSON."
+            )
         }
 
         val assembled = PromptAssembler.assemble(

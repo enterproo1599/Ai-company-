@@ -11,7 +11,10 @@ data class ProviderCapabilities(
     val nativeCodeExecution: Boolean = false,
     val jsonMode: Boolean = true,
     val videoGeneration: Boolean = false,
-    val contextWindow: Int = 128_000
+    val contextWindow: Int = 128_000,
+    val pricingVerified: Boolean = false,
+    val lastProbedAt: Long? = null,
+    val probeSummary: String? = null
 )
 
 @Serializable
@@ -23,9 +26,12 @@ data class ModelInfo(
     val outputPricePer1M: Double = 0.0
 ) {
     fun estimateCostUsd(inTokens: Int, outTokens: Int): Double {
-        val inCost = (inTokens.coerceAtLeast(0) / 1_000_000.0) * inputPricePer1M
-        val outCost = (outTokens.coerceAtLeast(0) / 1_000_000.0) * outputPricePer1M
-        return inCost + outCost
+        val safeInPrice = inputPricePer1M.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(500.0) ?: 0.0
+        val safeOutPrice = outputPricePer1M.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(500.0) ?: 0.0
+        val inCost = (inTokens.coerceAtLeast(0) / 1_000_000.0) * safeInPrice
+        val outCost = (outTokens.coerceAtLeast(0) / 1_000_000.0) * safeOutPrice
+        val total = inCost + outCost
+        return if (total.isFinite()) total.coerceIn(0.0, 1000.0) else 0.0
     }
 }
 

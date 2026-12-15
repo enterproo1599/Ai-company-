@@ -142,6 +142,9 @@ interface StorageDao {
     @Query("SELECT COALESCE(SUM(costUsd), 0.0) FROM usage_records WHERE projectId = :projectId AND employeeId = :employeeId")
     suspend fun getEmployeeProjectSpendUsd(projectId: String, employeeId: String): Double
 
+    @Query("SELECT COALESCE(SUM(costUsd), 0.0) FROM usage_records WHERE createdAt >= :sinceMs")
+    suspend fun getSpendSinceUsd(sinceMs: Long): Double
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putSetting(setting: SettingEntity)
 
@@ -153,6 +156,18 @@ interface StorageDao {
 
     @Query("SELECT value FROM settings WHERE `key` = :key")
     fun observeSetting(key: String): Flow<String?>
+
+    @Query("SELECT * FROM settings WHERE `key` LIKE :prefix || '%' ORDER BY `key` ASC")
+    suspend fun getSettingsByPrefix(prefix: String): List<SettingEntity>
+
+    @Query("SELECT * FROM settings WHERE `key` LIKE :prefix || '%' ORDER BY `key` ASC")
+    fun observeSettingsByPrefix(prefix: String): Flow<List<SettingEntity>>
+
+    @Query("DELETE FROM settings WHERE `key` = :key")
+    suspend fun deleteSetting(key: String)
+
+    @Query("DELETE FROM settings WHERE `key` LIKE :prefix || '%'")
+    suspend fun deleteSettingsByPrefix(prefix: String)
 
     @Query("SELECT COUNT(*) FROM settings")
     suspend fun countSettings(): Int

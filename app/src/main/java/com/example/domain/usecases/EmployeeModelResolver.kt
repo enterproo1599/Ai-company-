@@ -6,18 +6,20 @@ import com.example.domain.models.EmployeeModelConfig
 import com.example.domain.models.ModelRoute
 import com.example.domain.models.ProviderType
 import com.example.domain.models.ResolvedEmployeeRoutes
+import com.example.domain.models.RoutingRequest
 import com.example.domain.repository.ModelSelection
 import com.example.domain.repository.ProviderRepository
 import kotlinx.coroutines.flow.first
 
 /**
- * Resolves an employee's effective primary and fallback provider/model routes,
- * falling back to the company default model when no per-employee override is set
- * or when an assigned provider is disabled.
+ * Resolves an employee's effective primary, fallback, and ordered failover [ModelRoute] list.
+ * Delegates to [ProviderRouter] when available so circuit breakers, routing profiles,
+ * rate-limit headroom, and Dept/Project/Task overrides govern every call automatically.
  */
 class EmployeeModelResolver(
     private val organizationDao: OrganizationDao,
-    private val providerRepository: ProviderRepository
+    private val providerRepository: ProviderRepository,
+    private val providerRouter: ProviderRouter? = null
 ) {
     fun resolve(
         employee: EmployeeEntity?,
@@ -44,12 +46,42 @@ class EmployeeModelResolver(
         return ResolvedEmployeeRoutes(
             primary = effectivePrimary,
             fallback = effectiveFallback,
-            temperature = temperature
+            temperature = temperature,
+            candidates = listOfNotNull(effectivePrimary, effectiveFallback).distinct()
         )
     }
 
-    suspend fun resolveForEmployee(employeeId: String): ResolvedEmployeeRoutes {
+    suspend fun resolveForEmployee(employeeId: String): ResolvedEmployeeRoutes =
+        resolveForContext(employeeId = employeeId)
+
+    suspend fun resolveForContext(
+        employeeId: String,
+        projectId: String? = null,
+        taskId: String? = null,
+        departmentId: String? = null,
+        preferUtility: Boolean = false,
+        requireTools: Boolean = false,
+        requireVision: Boolean = false,
+        requireJson: Boolean = false,
+        estimatedTokens: Int = 0
+    ): ResolvedEmployeeRoutes {
         val employee = organizationDao.getEmployee(employeeId)
+        val router = providerRouter
+        if (router != null) {
+            return router.resolveRoutes(
+                RoutingRequest(
+                    employee = employee,
+                    departmentId = departmentId ?: employee?.departmentId,
+                    projectId = projectId,
+                    taskId = taskId,
+                    preferUtility = preferUtility,
+                    requireTools = requireTools,
+                    requireVision = requireVision,
+                    requireJson = requireJson,
+                    estimatedTokens = estimatedTokens
+                )
+            )
+        }
         val defaultModel = providerRepository.observeDefaultModel().first()
         val enabledIds = providerRepository.observeProviders().first()
             .filter { it.provider.enabled && it.provider.type != ProviderType.VIDEO_ENDPOINT }

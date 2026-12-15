@@ -212,6 +212,20 @@ class SettingsViewModel(
         viewModelScope.launch { providerRepository.setUtilityModel(providerId, modelId) }
     }
 
+    fun probeModelCapabilities(providerId: String, modelId: String, includeVision: Boolean = false) {
+        viewModelScope.launch {
+            busyFlag.value = true
+            val result = providerRepository.probeModelCapabilities(providerId, modelId, includeVision)
+            busyFlag.value = false
+            result.onSuccess { updated ->
+                val summary = updated.capabilities.probeSummary ?: "Capabilities verified"
+                _events.emit("Probed $modelId: $summary")
+            }.onFailure { ex ->
+                _events.emit("Probe failed ($modelId): ${ex.message ?: "Unknown error"}")
+            }
+        }
+    }
+
     fun saveSearchSettings(kind: SearchProviderKind, plainKey: String?) {
         viewModelScope.launch {
             database?.storageDao()?.putSetting(SettingEntity(WebSearchTool.KEY_SEARCH_PROVIDER, kind.id))
@@ -315,37 +329,47 @@ class SettingsViewModel(
         }
     }
 
-    fun exportCompanyZip(context: Context, uri: Uri) {
+    fun exportCompanyZip(context: Context, uri: Uri, keyPassphrase: String? = null) {
         viewModelScope.launch {
             val manager = portabilityManager ?: return@launch
             busyFlag.value = true
             val result = runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { os ->
-                    manager.exportToZip(os).getOrThrow()
+                    manager.exportToZip(os, keyPassphrase).getOrThrow()
                 } ?: throw IllegalStateException("Could not open destination ZIP stream.")
             }
             busyFlag.value = false
             result.onSuccess { summary ->
-                _events.emit("Exported ${summary.projectsCount} projects & ${summary.workspaceFilesCount} files (API keys excluded).")
+                val keyNote = if (summary.encryptedKeysCount > 0) {
+                    "${summary.encryptedKeysCount} passphrase-encrypted keys included"
+                } else {
+                    "API keys excluded"
+                }
+                _events.emit("Exported ${summary.projectsCount} projects & ${summary.workspaceFilesCount} files ($keyNote).")
             }.onFailure { ex ->
                 _events.emit(ex.message ?: "Export failed")
             }
         }
     }
 
-    fun importCompanyZip(context: Context, uri: Uri) {
+    fun importCompanyZip(context: Context, uri: Uri, keyPassphrase: String? = null) {
         viewModelScope.launch {
             val manager = portabilityManager ?: return@launch
             busyFlag.value = true
             val result = runCatching {
                 context.contentResolver.openInputStream(uri)?.use { ins ->
-                    manager.importFromZip(ins).getOrThrow()
+                    manager.importFromZip(ins, keyPassphrase).getOrThrow()
                 } ?: throw IllegalStateException("Could not open ZIP input stream.")
             }
             busyFlag.value = false
             result.onSuccess { summary ->
                 refreshLimits()
-                _events.emit("Imported ${summary.projectsRestored} projects & ${summary.workspaceFilesRestored} files. Re-enter API keys in Settings.")
+                val keyMsg = when {
+                    summary.keysRestoredCount > 0 -> "Restored ${summary.keysRestoredCount} encrypted API key(s)."
+                    summary.encryptedKeysLocked -> "Encrypted keys skipped (no passphrase provided); re-enter keys in Settings."
+                    else -> "Re-enter API keys in Settings."
+                }
+                _events.emit("Imported ${summary.projectsRestored} projects & ${summary.workspaceFilesRestored} files. $keyMsg")
             }.onFailure { ex ->
                 _events.emit(ex.message ?: "Import failed")
             }

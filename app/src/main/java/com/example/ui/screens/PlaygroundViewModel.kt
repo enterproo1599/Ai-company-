@@ -17,6 +17,9 @@ import com.example.domain.models.ProviderType
 import com.example.domain.models.StreamEvent
 import com.example.domain.repository.ProviderRepository
 import com.example.domain.repository.ProviderWithDetails
+import com.example.domain.usecases.RoutingSlashCommandHandler
+import com.example.domain.usecases.SlashCommandContext
+import com.example.domain.usecases.SlashCommandOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,7 +69,8 @@ private data class PlaygroundRuntimeState(
 
 class PlaygroundViewModel(
     private val providerRepository: ProviderRepository,
-    private val collaborationDao: CollaborationDao
+    private val collaborationDao: CollaborationDao,
+    private val routingSlashCommandHandler: RoutingSlashCommandHandler? = null
 ) : ViewModel() {
 
     private val runtime = MutableStateFlow(PlaygroundRuntimeState())
@@ -192,10 +196,60 @@ class PlaygroundViewModel(
     fun sendMessage(promptText: String) {
         val cleanPrompt = promptText.trim()
         val snapshot = uiState.value
+
+        if (cleanPrompt.isEmpty() && snapshot.attachedImage == null) return
+
+        if (routingSlashCommandHandler?.isRoutingSlashCommand(cleanPrompt) == true && snapshot.attachedImage == null) {
+            activeJob?.cancel()
+            activeJob = viewModelScope.launch {
+                collaborationDao.insertMessage(
+                    MessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        scope = MessageScope.CHANNEL,
+                        scopeId = PLAYGROUND_SCOPE_ID,
+                        authorId = "chairman",
+                        content = cleanPrompt,
+                        createdAt = System.currentTimeMillis()
+                    )
+                )
+                when (
+                    val outcome = routingSlashCommandHandler.handleIfCommand(
+                        rawInput = cleanPrompt,
+                        context = SlashCommandContext.PLAYGROUND,
+                        onPlaygroundRouteSelected = { pid, mid ->
+                            runtime.value = runtime.value.copy(
+                                selectedProviderId = pid,
+                                selectedModelId = mid,
+                                errorMessage = null
+                            )
+                        }
+                    )
+                ) {
+                    is SlashCommandOutcome.Handled -> {
+                        collaborationDao.insertMessage(
+                            MessageEntity(
+                                id = UUID.randomUUID().toString(),
+                                scope = MessageScope.CHANNEL,
+                                scopeId = PLAYGROUND_SCOPE_ID,
+                                authorId = "router",
+                                content = outcome.message,
+                                createdAt = System.currentTimeMillis()
+                            )
+                        )
+                        runtime.value = runtime.value.copy(errorMessage = null)
+                    }
+                    is SlashCommandOutcome.Error -> {
+                        runtime.value = runtime.value.copy(errorMessage = outcome.message)
+                    }
+                    SlashCommandOutcome.NotACommand -> Unit
+                }
+            }
+            return
+        }
+
         val providerId = snapshot.selectedProviderId
         val modelId = snapshot.selectedModelId.trim()
 
-        if (cleanPrompt.isEmpty() && snapshot.attachedImage == null) return
         if (providerId.isNullOrBlank()) {
             runtime.value = runtime.value.copy(errorMessage = "Select or configure an enabled LLM provider first")
             return

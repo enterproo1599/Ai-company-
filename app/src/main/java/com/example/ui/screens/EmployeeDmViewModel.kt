@@ -20,6 +20,9 @@ import com.example.domain.repository.OrganizationRepository
 import com.example.domain.repository.ProviderRepository
 import com.example.domain.usecases.EmployeeModelResolver
 import com.example.domain.usecases.FallbackLlmExecutor
+import com.example.domain.usecases.RoutingSlashCommandHandler
+import com.example.domain.usecases.SlashCommandContext
+import com.example.domain.usecases.SlashCommandOutcome
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,7 +71,8 @@ class EmployeeDmViewModel(
     private val providerRepository: ProviderRepository,
     private val collaborationDao: CollaborationDao,
     private val modelResolver: EmployeeModelResolver,
-    private val fallbackExecutor: FallbackLlmExecutor
+    private val fallbackExecutor: FallbackLlmExecutor,
+    private val routingSlashCommandHandler: RoutingSlashCommandHandler? = null
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -150,6 +154,40 @@ class EmployeeDmViewModel(
                 )
             )
 
+            if (routingSlashCommandHandler?.isRoutingSlashCommand(cleanPrompt) == true) {
+                when (
+                    val outcome = routingSlashCommandHandler.handleIfCommand(
+                        rawInput = cleanPrompt,
+                        context = SlashCommandContext.EMPLOYEE_DM,
+                        activeEmployeeId = emp.id
+                    )
+                ) {
+                    is SlashCommandOutcome.Handled -> {
+                        collaborationDao.insertMessage(
+                            MessageEntity(
+                                id = UUID.randomUUID().toString(),
+                                scope = MessageScope.DM,
+                                scopeId = emp.id,
+                                authorId = emp.id,
+                                content = outcome.message,
+                                createdAt = System.currentTimeMillis()
+                            )
+                        )
+                        outcome.matchedRoute?.let { matched ->
+                            runtime.value = runtime.value.copy(
+                                activeModelId = matched.modelId,
+                                errorMessage = null
+                            )
+                        }
+                    }
+                    is SlashCommandOutcome.Error -> {
+                        runtime.value = runtime.value.copy(errorMessage = outcome.message)
+                    }
+                    SlashCommandOutcome.NotACommand -> Unit
+                }
+                return@launch
+            }
+
             runtime.value = runtime.value.copy(
                 streamingBuffer = "",
                 isStreaming = true,
@@ -157,7 +195,10 @@ class EmployeeDmViewModel(
                 errorMessage = null
             )
 
-            val routes = modelResolver.resolveForEmployee(emp.id)
+            val routes = modelResolver.resolveForContext(
+                employeeId = emp.id,
+                departmentId = emp.departmentId
+            )
             if (routes.primary == null && routes.fallback == null) {
                 runtime.value = runtime.value.copy(
                     isStreaming = false,

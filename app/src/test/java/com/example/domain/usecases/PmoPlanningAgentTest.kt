@@ -239,6 +239,8 @@ class PmoPlanningAgentTest {
         val projId = projectRepo.createProject("Quarterly metrics analysis", "en").getOrThrow()
         projectRepo.executeCooRouting(projId).getOrThrow()
 
+        // Exercise pre-lock plan edit/reorder/reject explicitly with auto-approve off
+        projectRepo.setAutoApprovePlans(false)
         // Should pass after exactly 1 auto-repair pass (2 LLM calls total)
         val plan = projectRepo.generatePlan(projId).getOrThrow()
         assertEquals(2, planCallCount.get())

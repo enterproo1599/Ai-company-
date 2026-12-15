@@ -10,7 +10,8 @@ data class ProjectBrief(
     val scopeOut: List<String> = emptyList(),
     val deliverables: List<String> = emptyList(),
     val successCriteria: List<String> = emptyList(),
-    val estimatedBudgetUsd: Double = 1.00
+    val estimatedBudgetUsd: Double = 1.00,
+    val assumptions: List<String> = emptyList()
 )
 
 @Serializable
@@ -24,7 +25,9 @@ data class ClarifyingQuestionItem(
 data class CeoIntakeResult(
     val isReady: Boolean = false,
     val brief: ProjectBrief? = null,
-    val questions: List<ClarifyingQuestionItem> = emptyList()
+    val questions: List<ClarifyingQuestionItem> = emptyList(),
+    val assumptions: List<String> = emptyList(),
+    val externalBlockers: List<String> = emptyList()
 )
 
 @Serializable

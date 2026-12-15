@@ -116,6 +116,26 @@ object ProviderPresets {
             adapterReady = true
         ),
         ProviderPreset(
+            id = "nvidia_nim",
+            displayName = "NVIDIA NIM (Cloud)",
+            displayNameAr = "إنفيديا NIM السحابي",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://integrate.api.nvidia.com/v1",
+            requiresApiKey = true,
+            defaultModelId = "meta/llama-3.3-70b-instruct",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "nvidia_nim_local",
+            displayName = "Self-Hosted NIM (LAN)",
+            displayNameAr = "خادم NIM محلي (LAN)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "http://192.168.1.100:8000/v1",
+            requiresApiKey = false,
+            defaultModelId = "meta/llama-3.1-8b-instruct",
+            adapterReady = true
+        ),
+        ProviderPreset(
             id = "video_endpoint",
             displayName = "Video Endpoint",
             displayNameAr = "مزود إنتاج الفيديو",

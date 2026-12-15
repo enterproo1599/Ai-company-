@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.NetworkCheck
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SettingsBrightness
 import androidx.compose.material.icons.outlined.Storage
@@ -103,6 +104,7 @@ fun SettingsScreen(
     onSetUtilityModel: (String, String) -> Unit,
     onOpenPlayground: () -> Unit,
     onRetry: () -> Unit,
+    onProbeModel: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onSaveSearchSettings: (SearchProviderKind, String?) -> Unit = { _, _ -> },
     onToggleAllowPrivateUrls: (Boolean) -> Unit = {},
     onUploadKnowledgeUri: (Context, Uri) -> Unit = { _, _ -> },
@@ -112,9 +114,10 @@ fun SettingsScreen(
     onToggleCompanyPaused: (Boolean) -> Unit = {},
     onToggleBiometric: (Boolean) -> Unit = {},
     onOpenAuditDashboard: () -> Unit = {},
-    onExportZip: (Context, Uri) -> Unit = { _, _ -> },
-    onImportZip: (Context, Uri) -> Unit = { _, _ -> },
-    onShowSettingsMessage: (String) -> Unit = {}
+    onExportZip: (Context, Uri, String?) -> Unit = { _, _, _ -> },
+    onImportZip: (Context, Uri, String?) -> Unit = { _, _, _ -> },
+    onShowSettingsMessage: (String) -> Unit = {},
+    onOpenRouting: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(events) {
@@ -229,6 +232,14 @@ fun SettingsScreen(
                                     Icon(Icons.Outlined.Chat, null, Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(strings.openPlaygroundBtn)
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenRouting,
+                                    modifier = Modifier.testTag("open_routing_button")
+                                ) {
+                                    Icon(Icons.Outlined.Route, null, Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(strings.routingHealthBtn)
                                 }
                             }
                         }
@@ -483,7 +494,10 @@ fun SettingsScreen(
                 },
                 onDeleteModel = onDeleteModel,
                 onSetDefault = { modelId -> onSetDefaultModel(targetId, modelId) },
-                onSetUtility = { modelId -> onSetUtilityModel(targetId, modelId) }
+                onSetUtility = { modelId -> onSetUtilityModel(targetId, modelId) },
+                onProbeModel = { modelId, includeVision ->
+                    onProbeModel(targetId, modelId, includeVision)
+                }
             )
         }
     }

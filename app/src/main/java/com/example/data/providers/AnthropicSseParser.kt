@@ -270,9 +270,13 @@ class AnthropicSseParser(
         )
     }
 
-    private fun computeCost(inTokens: Int, outTokens: Int): Double =
-        (inTokens / 1_000_000.0) * inputPricePer1M +
-            (outTokens / 1_000_000.0) * outputPricePer1M
+    private fun computeCost(inTokens: Int, outTokens: Int): Double {
+        val safeIn = ModelPricingCatalog.sanitizePricePer1M(inputPricePer1M)
+        val safeOut = ModelPricingCatalog.sanitizePricePer1M(outputPricePer1M)
+        val raw = (inTokens.coerceAtLeast(0) / 1_000_000.0) * safeIn +
+            (outTokens.coerceAtLeast(0) / 1_000_000.0) * safeOut
+        return ModelPricingCatalog.sanitizeCostUsd(raw)
+    }
 
     private fun extractErrorMessage(el: JsonElement?): String {
         if (el == null) return "Anthropic API error"

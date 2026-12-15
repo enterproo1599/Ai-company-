@@ -48,17 +48,46 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+import android.util.Base64
+import com.example.data.security.KeyVault
+import com.example.data.tools.WebSearchTool
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
 data class PortabilityExportSummary(
     val projectsCount: Int,
     val employeesCount: Int,
     val workspaceFilesCount: Int,
-    val excludedSecretSettingsCount: Int
+    val excludedSecretSettingsCount: Int,
+    val encryptedKeysCount: Int = 0
 )
 
 data class PortabilityImportSummary(
     val projectsRestored: Int,
     val employeesRestored: Int,
-    val workspaceFilesRestored: Int
+    val workspaceFilesRestored: Int,
+    val keysRestoredCount: Int = 0,
+    val encryptedKeysLocked: Boolean = false
+)
+
+@Serializable
+private data class EncryptedVaultBundle(
+    val version: Int = 1,
+    val kdf: String = "PBKDF2WithHmacSHA256",
+    val iterations: Int = 100_000,
+    val saltBase64: String,
+    val ivBase64: String,
+    val cipherTextBase64: String
+)
+
+@Serializable
+private data class KeyBundlePayload(
+    val keys: Map<String, String> = emptyMap(),
+    val enabledProviderIds: List<String> = emptyList()
 )
 
 @Serializable
@@ -331,7 +360,8 @@ private data class BackupSettingDto(val key: String, val value: String)
  */
 class CompanyPortabilityManager(
     private val database: AppDatabase,
-    private val workspaceManager: WorkspaceManager
+    private val workspaceManager: WorkspaceManager,
+    private val keyVault: KeyVault? = null
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -341,6 +371,8 @@ class CompanyPortabilityManager(
 
     companion object {
         const val BACKUP_JSON_ENTRY = "company_backup.json"
+        const val ENCRYPTED_KEYS_ENTRY = "vault_keys.enc.json"
+        const val MIN_PASSPHRASE_LENGTH = 6
         private const val WORKSPACE_PREFIX = "workspace/"
         private val SECRET_KEY_MARKERS = listOf(
             "api_key", "apikey", "secret", "token", "password", "enc_", "mask_", "key_alias", "search_key"
@@ -352,7 +384,10 @@ class CompanyPortabilityManager(
         }
     }
 
-    suspend fun exportToZip(outputStream: OutputStream): Result<PortabilityExportSummary> = withContext(Dispatchers.IO) {
+    suspend fun exportToZip(
+        outputStream: OutputStream,
+        keyPassphrase: String? = null
+    ): Result<PortabilityExportSummary> = withContext(Dispatchers.IO) {
         runCatching {
             val providers = database.providerDao().getAllProviders()
             val models = database.providerDao().getAllModels()
@@ -454,6 +489,37 @@ class CompanyPortabilityManager(
                 settings = safeSettings.map { BackupSettingDto(it.key, it.value) }
             )
 
+            val cleanPassphrase = keyPassphrase?.takeIf { it.isNotBlank() }
+            if (cleanPassphrase != null) {
+                require(cleanPassphrase.length >= MIN_PASSPHRASE_LENGTH) {
+                    "Key export passphrase must be at least $MIN_PASSPHRASE_LENGTH characters."
+                }
+            }
+
+            val encryptedBundleJson: String?
+            var exportedKeysCount = 0
+            if (cleanPassphrase != null && keyVault != null) {
+                val keysMap = linkedMapOf<String, String>()
+                providers.forEach { p ->
+                    val k = keyVault.getKey(p.keyAlias)
+                    if (!k.isNullOrBlank()) {
+                        keysMap[p.keyAlias] = k
+                    }
+                }
+                val searchKey = keyVault.getKey(WebSearchTool.SEARCH_KEY_ALIAS)
+                if (!searchKey.isNullOrBlank()) {
+                    keysMap[WebSearchTool.SEARCH_KEY_ALIAS] = searchKey
+                }
+                exportedKeysCount = keysMap.size
+                val bundlePayload = KeyBundlePayload(
+                    keys = keysMap,
+                    enabledProviderIds = providers.filter { it.enabled }.map { it.id }
+                )
+                encryptedBundleJson = encryptKeyBundle(bundlePayload, cleanPassphrase)
+            } else {
+                encryptedBundleJson = null
+            }
+
             val workspaceRoot = workspaceManager.getWorkspaceRootDir().canonicalFile
             var filesCount = 0
 
@@ -461,6 +527,12 @@ class CompanyPortabilityManager(
                 zos.putNextEntry(ZipEntry(BACKUP_JSON_ENTRY))
                 zos.write(json.encodeToString(payload).toByteArray(Charsets.UTF_8))
                 zos.closeEntry()
+
+                if (encryptedBundleJson != null) {
+                    zos.putNextEntry(ZipEntry(ENCRYPTED_KEYS_ENTRY))
+                    zos.write(encryptedBundleJson.toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
 
                 if (workspaceRoot.exists()) {
                     workspaceRoot.walkTopDown().filter { it.isFile }.forEach { file ->
@@ -478,7 +550,11 @@ class CompanyPortabilityManager(
                     id = UUID.randomUUID().toString(),
                     actor = "chairman",
                     action = "PORTABILITY_EXPORTED",
-                    detail = "Exported portable ZIP backup (${projects.size} projects, $filesCount workspace files; keys excluded).",
+                    detail = if (exportedKeysCount > 0) {
+                        "Exported portable ZIP backup (${projects.size} projects, $filesCount files, $exportedKeysCount passphrase-encrypted keys)."
+                    } else {
+                        "Exported portable ZIP backup (${projects.size} projects, $filesCount workspace files; keys excluded)."
+                    },
                     createdAt = System.currentTimeMillis()
                 )
             )
@@ -487,14 +563,19 @@ class CompanyPortabilityManager(
                 projectsCount = projects.size,
                 employeesCount = employees.size,
                 workspaceFilesCount = filesCount,
-                excludedSecretSettingsCount = excludedSecrets
+                excludedSecretSettingsCount = excludedSecrets,
+                encryptedKeysCount = exportedKeysCount
             )
         }
     }
 
-    suspend fun importFromZip(inputStream: InputStream): Result<PortabilityImportSummary> = withContext(Dispatchers.IO) {
+    suspend fun importFromZip(
+        inputStream: InputStream,
+        keyPassphrase: String? = null
+    ): Result<PortabilityImportSummary> = withContext(Dispatchers.IO) {
         runCatching {
             var backupPayload: CompanyBackupPayload? = null
+            var encryptedBundleRaw: String? = null
             val workspaceEntries = mutableListOf<Pair<String, ByteArray>>()
 
             ZipInputStream(inputStream).use { zis ->
@@ -506,12 +587,18 @@ class CompanyPortabilityManager(
                             "Invalid path traversal in archive entry '$name'."
                         }
                         val bytes = readEntryBytes(zis)
-                        if (name == BACKUP_JSON_ENTRY) {
-                            backupPayload = json.decodeFromString<CompanyBackupPayload>(bytes.decodeToString())
-                        } else if (name.startsWith(WORKSPACE_PREFIX)) {
-                            val rel = name.removePrefix(WORKSPACE_PREFIX)
-                            if (rel.isNotBlank()) {
-                                workspaceEntries.add(rel to bytes)
+                        when {
+                            name == BACKUP_JSON_ENTRY -> {
+                                backupPayload = json.decodeFromString<CompanyBackupPayload>(bytes.decodeToString())
+                            }
+                            name == ENCRYPTED_KEYS_ENTRY -> {
+                                encryptedBundleRaw = bytes.decodeToString()
+                            }
+                            name.startsWith(WORKSPACE_PREFIX) -> {
+                                val rel = name.removePrefix(WORKSPACE_PREFIX)
+                                if (rel.isNotBlank()) {
+                                    workspaceEntries.add(rel to bytes)
+                                }
                             }
                         }
                     }
@@ -522,6 +609,14 @@ class CompanyPortabilityManager(
 
             val payload = backupPayload
                 ?: throw IllegalArgumentException("Invalid backup ZIP: missing $BACKUP_JSON_ENTRY")
+
+            val cleanPassphrase = keyPassphrase?.takeIf { it.isNotBlank() }
+            val decryptedKeysBundle: KeyBundlePayload? = if (encryptedBundleRaw != null && cleanPassphrase != null) {
+                decryptKeyBundle(encryptedBundleRaw!!, cleanPassphrase)
+            } else {
+                null
+            }
+            val encryptedKeysLocked = encryptedBundleRaw != null && decryptedKeysBundle == null
 
             val workspaceRoot = workspaceManager.getWorkspaceRootDir().canonicalFile
             if (workspaceRoot.exists()) {
@@ -543,14 +638,18 @@ class CompanyPortabilityManager(
                 database.clearAllTables()
 
                 payload.providers.forEach { p ->
+                    val alias = "key_${p.id}"
+                    val hasRestoredKey = decryptedKeysBundle?.keys?.containsKey(alias) == true
+                    val shouldEnable = hasRestoredKey &&
+                        (decryptedKeysBundle?.enabledProviderIds?.contains(p.id) ?: true)
                     database.providerDao().upsertProvider(
                         ProviderEntity(
                             id = p.id,
                             type = p.type,
                             name = p.name,
                             baseUrl = p.baseUrl,
-                            keyAlias = "unconfigured_${p.id}",
-                            enabled = false,
+                            keyAlias = if (hasRestoredKey) alias else "unconfigured_${p.id}",
+                            enabled = shouldEnable,
                             createdAt = p.createdAt
                         )
                     )
@@ -698,12 +797,66 @@ class CompanyPortabilityManager(
                 )
             }
 
+            var restoredKeys = 0
+            if (decryptedKeysBundle != null && keyVault != null) {
+                decryptedKeysBundle.keys.forEach { (alias, plainKey) ->
+                    if (plainKey.isNotBlank()) {
+                        keyVault.saveKey(alias, plainKey)
+                        restoredKeys++
+                    }
+                }
+            }
+
             PortabilityImportSummary(
                 projectsRestored = payload.projects.size,
                 employeesRestored = payload.employees.size,
-                workspaceFilesRestored = workspaceEntries.size
+                workspaceFilesRestored = workspaceEntries.size,
+                keysRestoredCount = restoredKeys,
+                encryptedKeysLocked = encryptedKeysLocked
             )
         }
+    }
+
+    private fun encryptKeyBundle(bundle: KeyBundlePayload, passphrase: String): String {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val iterations = 100_000
+        val keySpec = deriveAesKey(passphrase, salt, iterations)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(128, iv))
+        val plainBytes = json.encodeToString(bundle).toByteArray(Charsets.UTF_8)
+        val cipherBytes = cipher.doFinal(plainBytes)
+        val envelope = EncryptedVaultBundle(
+            iterations = iterations,
+            saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP),
+            ivBase64 = Base64.encodeToString(iv, Base64.NO_WRAP),
+            cipherTextBase64 = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
+        )
+        return json.encodeToString(envelope)
+    }
+
+    private fun decryptKeyBundle(rawJson: String, passphrase: String): KeyBundlePayload {
+        val envelope = runCatching { json.decodeFromString<EncryptedVaultBundle>(rawJson) }
+            .getOrElse { throw IllegalArgumentException("Corrupted encrypted key bundle in ZIP backup.") }
+        val salt = Base64.decode(envelope.saltBase64, Base64.NO_WRAP)
+        val iv = Base64.decode(envelope.ivBase64, Base64.NO_WRAP)
+        val cipherBytes = Base64.decode(envelope.cipherTextBase64, Base64.NO_WRAP)
+        val keySpec = deriveAesKey(passphrase, salt, envelope.iterations)
+        val plainBytes = runCatching {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(128, iv))
+            cipher.doFinal(cipherBytes)
+        }.getOrElse {
+            throw IllegalArgumentException("Incorrect key vault passphrase or corrupted encrypted key bundle.")
+        }
+        return json.decodeFromString(plainBytes.decodeToString())
+    }
+
+    private fun deriveAesKey(passphrase: String, salt: ByteArray, iterations: Int): SecretKeySpec {
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val spec = PBEKeySpec(passphrase.toCharArray(), salt, iterations, 256)
+        val tmp = factory.generateSecret(spec)
+        return SecretKeySpec(tmp.encoded, "AES")
     }
 
     private fun readEntryBytes(zis: ZipInputStream): ByteArray {

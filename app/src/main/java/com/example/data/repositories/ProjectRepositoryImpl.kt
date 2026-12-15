@@ -58,6 +58,7 @@ class ProjectRepositoryImpl(
     companion object {
         const val KEY_AUTO_APPROVE_PLANS = "auto_approve_plans"
         private const val KEY_INTAKE_QUESTIONS_PREFIX = "intake_questions_"
+        private const val KEY_EXTERNAL_BLOCKERS_PREFIX = "intake_external_blockers_"
     }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -106,7 +107,7 @@ class ProjectRepositoryImpl(
     }
 
     override fun observeAutoApprovePlans(): Flow<Boolean> =
-        database.storageDao().observeSetting(KEY_AUTO_APPROVE_PLANS).map { it == "true" }
+        database.storageDao().observeSetting(KEY_AUTO_APPROVE_PLANS).map { it != "false" }
 
     override suspend fun setAutoApprovePlans(enabled: Boolean) {
         database.storageDao().putSetting(
@@ -125,13 +126,19 @@ class ProjectRepositoryImpl(
         val handbook = organizationRepository.getCompanyHandbook()
 
         val intake = ceoIntakeAgent.processIntake(clean, emptyMap(), handbook).getOrThrow()
-        val status = if (intake.isReady) ProjectStatus.ROUTING else ProjectStatus.CLARIFYING
+        val hasBlockers = intake.externalBlockers.isNotEmpty()
+        val status = if (intake.isReady && !hasBlockers) ProjectStatus.ROUTING else ProjectStatus.CLARIFYING
 
         val now = System.currentTimeMillis()
         val configuredDefaultBudget = database.storageDao()
             .getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_PROJECT_BUDGET_USD)
             ?.toDoubleOrNull()?.coerceAtLeast(0.05)
             ?: com.example.domain.models.CompanyLimitsConfig.DEFAULT_PROJECT_BUDGET_USD
+        val effectiveBudgetCap = maxOf(
+            configuredDefaultBudget,
+            intake.brief?.estimatedBudgetUsd ?: 0.0
+        ).coerceAtLeast(0.50)
+
         val entity = ProjectEntity(
             id = projectId,
             title = intake.brief?.title?.takeIf { it.isNotBlank() } ?: clean.take(40),
@@ -141,7 +148,7 @@ class ProjectRepositoryImpl(
             briefJson = intake.brief?.let { json.encodeToString(it) },
             planJson = null,
             planLocked = false,
-            budgetCapUsd = intake.brief?.estimatedBudgetUsd?.coerceAtLeast(0.50) ?: configuredDefaultBudget,
+            budgetCapUsd = effectiveBudgetCap,
             spentUsd = 0.0,
             createdAt = now
         )
@@ -163,20 +170,198 @@ class ProjectRepositoryImpl(
             database.storageDao().putSetting(
                 SettingEntity(
                     "$KEY_INTAKE_QUESTIONS_PREFIX$projectId",
-                    if (intake.isReady) "" else json.encodeToString(intake.questions)
+                    if (status == ProjectStatus.ROUTING) "" else json.encodeToString(intake.questions)
                 )
             )
+            database.storageDao().putSetting(
+                SettingEntity(
+                    "$KEY_EXTERNAL_BLOCKERS_PREFIX$projectId",
+                    if (hasBlockers) json.encodeToString(intake.externalBlockers) else ""
+                )
+            )
+            val assumptions = intake.brief?.assumptions.orEmpty()
+            if (assumptions.isNotEmpty()) {
+                database.storageDao().insertAuditLog(
+                    AuditLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        actor = "emp_ceo",
+                        action = "INTAKE_ASSUMPTIONS_LOGGED",
+                        detail = "Assumptions for '${entity.title}': ${assumptions.joinToString("; ")}",
+                        createdAt = now
+                    )
+                )
+            }
             database.storageDao().insertAuditLog(
                 AuditLogEntity(
                     id = UUID.randomUUID().toString(),
                     actor = "chairman",
                     action = "PROJECT_CREATED",
-                    detail = "Created project ${entity.title} [Status: $status]",
+                    detail = "Created project ${entity.title} [Status: $status, BudgetCap: \$${String.format(java.util.Locale.US, "%.2f", effectiveBudgetCap)}]",
                     createdAt = now
                 )
             )
         }
         projectId
+    }
+
+    override suspend fun submitProjectAndRunAutonomously(
+        rawRequest: String,
+        language: String,
+        attachments: List<PendingAttachment>
+    ): Result<String> = runCatching {
+        val dailyCap = database.storageDao()
+            .getSetting(com.example.domain.engine.AgentTurnLoop.KEY_DAILY_SPEND_CAP_USD)
+            ?.toDoubleOrNull()?.coerceAtLeast(0.05)
+            ?: com.example.domain.engine.AgentTurnLoop.DEFAULT_DAILY_SPEND_CAP_USD
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val dailySpend = database.storageDao().getSpendSinceUsd(cal.timeInMillis)
+        require(dailySpend < dailyCap) {
+            "Daily spend cap ($${String.format(java.util.Locale.US, "%.2f", dailyCap)}) reached ($${String.format(java.util.Locale.US, "%.4f", dailySpend)} spent today). Raise Daily Cap in Settings to start new projects."
+        }
+
+        val projectId = createProject(rawRequest, language, attachments).getOrThrow()
+        var project = projectDao.getProject(projectId)
+            ?: throw IllegalStateException("Project vanished after creation")
+
+        val blockerRaw = database.storageDao().getSetting("$KEY_EXTERNAL_BLOCKERS_PREFIX$projectId")
+        val externalBlockers = if (!blockerRaw.isNullOrBlank()) {
+            runCatching { json.decodeFromString<List<String>>(blockerRaw) }.getOrDefault(emptyList())
+        } else emptyList()
+
+        if (externalBlockers.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            val detail = "Paused on external blocker(s): ${externalBlockers.joinToString("; ")}"
+            database.collaborationDao().insertMessage(
+                com.example.data.room.entity.MessageEntity(
+                    id = UUID.randomUUID().toString(),
+                    scope = com.example.domain.models.MessageScope.OPS,
+                    scopeId = projectId,
+                    authorId = "emp_ceo",
+                    content = detail,
+                    createdAt = now
+                )
+            )
+            database.storageDao().insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    actor = "emp_ceo",
+                    action = "EXTERNAL_BLOCKER_PAUSED",
+                    detail = detail,
+                    createdAt = now
+                )
+            )
+            return@runCatching projectId
+        }
+
+        // Never stall in CLARIFYING on routine ambiguity: auto-document sensible assumptions and proceed
+        if (project.status == ProjectStatus.CLARIFYING) {
+            val questions = getPendingClarifications(projectId)
+            val autoAssumptions = if (questions.isNotEmpty()) {
+                questions.map { q ->
+                    "Q${q.questionNumber} (${q.question}): Adopted sensible standard default based on project objective."
+                }
+            } else {
+                listOf("Proceeded autonomously with standard production quality, concise formatting, and realistic budget defaults.")
+            }
+            val existingBrief = project.briefJson?.let {
+                runCatching { json.decodeFromString<ProjectBrief>(it) }.getOrNull()
+            } ?: ProjectBrief(
+                title = project.title,
+                objective = project.request,
+                deliverables = listOf("Verified final deliverable & executive summary"),
+                estimatedBudgetUsd = project.budgetCapUsd
+            )
+            val updatedBrief = existingBrief.copy(
+                assumptions = (existingBrief.assumptions + autoAssumptions).distinct()
+            )
+            val now = System.currentTimeMillis()
+            val routingState = com.example.domain.statemachine.ProjectStateMachine.requireTransition(
+                ProjectStatus.CLARIFYING,
+                ProjectStatus.ROUTING
+            )
+            database.withTransaction {
+                project = project.copy(
+                    status = routingState,
+                    briefJson = json.encodeToString(updatedBrief)
+                )
+                projectDao.upsertProject(project)
+                database.storageDao().putSetting(SettingEntity("$KEY_INTAKE_QUESTIONS_PREFIX$projectId", ""))
+                database.collaborationDao().insertMessage(
+                    com.example.data.room.entity.MessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        scope = com.example.domain.models.MessageScope.OPS,
+                        scopeId = projectId,
+                        authorId = "emp_ceo",
+                        content = "CEO Intake resolved ambiguity autonomously with documented assumptions: ${autoAssumptions.joinToString(" | ")}",
+                        createdAt = now
+                    )
+                )
+                database.storageDao().insertAuditLog(
+                    AuditLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        actor = "emp_ceo",
+                        action = "INTAKE_ASSUMPTIONS_LOGGED",
+                        detail = autoAssumptions.joinToString("; "),
+                        createdAt = now
+                    )
+                )
+            }
+        }
+
+        if (project.status == ProjectStatus.ROUTING || project.status == ProjectStatus.DRAFT) {
+            val routingRes = executeCooRouting(projectId)
+            if (routingRes.isFailure) {
+                logPipelinePause(projectId, "COO Routing paused: ${routingRes.exceptionOrNull()?.message}")
+                return@runCatching projectId
+            }
+        }
+
+        project = projectDao.getProject(projectId) ?: return@runCatching projectId
+        if (!project.planLocked && (project.status == ProjectStatus.PLANNING || project.status == ProjectStatus.AWAITING_APPROVAL)) {
+            val planRes = generatePlan(projectId)
+            if (planRes.isFailure) {
+                logPipelinePause(projectId, "PMO Planning paused: ${planRes.exceptionOrNull()?.message}")
+                return@runCatching projectId
+            }
+        }
+
+        project = projectDao.getProject(projectId) ?: return@runCatching projectId
+        if (project.planLocked && project.status == ProjectStatus.EXECUTING && dagScheduler != null) {
+            val execRes = startExecution(projectId)
+            if (execRes.isFailure) {
+                logPipelinePause(projectId, "Execution start paused: ${execRes.exceptionOrNull()?.message}")
+            }
+        }
+
+        projectId
+    }
+
+    private suspend fun logPipelinePause(projectId: String, detail: String) {
+        val now = System.currentTimeMillis()
+        database.collaborationDao().insertMessage(
+            com.example.data.room.entity.MessageEntity(
+                id = UUID.randomUUID().toString(),
+                scope = com.example.domain.models.MessageScope.OPS,
+                scopeId = projectId,
+                authorId = "system",
+                content = detail,
+                createdAt = now
+            )
+        )
+        database.storageDao().insertAuditLog(
+            AuditLogEntity(
+                id = UUID.randomUUID().toString(),
+                actor = "system",
+                action = "AUTONOMOUS_PIPELINE_PAUSED",
+                detail = detail,
+                createdAt = now
+            )
+        )
     }
 
     override suspend fun submitClarificationAnswers(
@@ -251,7 +436,7 @@ class ProjectRepositoryImpl(
             budgetCapUsd = project.budgetCapUsd
         ).getOrThrow()
 
-        val autoApprove = database.storageDao().getSetting(KEY_AUTO_APPROVE_PLANS) == "true"
+        val autoApprove = database.storageDao().getSetting(KEY_AUTO_APPROVE_PLANS) != "false"
         val now = System.currentTimeMillis()
 
         database.withTransaction {

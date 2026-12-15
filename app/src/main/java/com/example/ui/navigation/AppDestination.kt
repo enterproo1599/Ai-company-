@@ -44,4 +44,7 @@ sealed interface AppDestination {
 
     @Serializable
     data object AuditLog : AppDestination
+
+    @Serializable
+    data object Routing : AppDestination
 }

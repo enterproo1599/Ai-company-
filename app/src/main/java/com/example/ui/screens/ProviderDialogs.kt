@@ -78,6 +78,11 @@ fun ProviderEditorDialog(
         initialModelId: String?
     ) -> Unit
 ) {
+    var selectedPresetId by remember {
+        mutableStateOf(
+            if (existing == null) ProviderPresets.all.firstOrNull()?.id else null
+        )
+    }
     var selectedType by remember { mutableStateOf(existing?.provider?.type ?: ProviderType.OPENAI_COMPAT) }
     var name by remember { mutableStateOf(existing?.provider?.name ?: "") }
     var baseUrl by remember { mutableStateOf(existing?.provider?.baseUrl ?: "https://openrouter.ai/api/v1") }
@@ -86,6 +91,9 @@ fun ProviderEditorDialog(
     var initialModelId by remember { mutableStateOf("") }
     var enabled by remember { mutableStateOf(existing?.provider?.enabled ?: true) }
 
+    val selectedPreset = remember(selectedPresetId) {
+        ProviderPresets.all.firstOrNull { it.id == selectedPresetId }
+    }
     val urlStatus = remember(baseUrl) { ProviderUrlValidator.validateBaseUrl(baseUrl) }
     val semantic = LocalSemanticColors.current
     val canSave = name.isNotBlank() &&
@@ -115,8 +123,10 @@ fun ProviderEditorDialog(
                     ) {
                         ProviderPresets.all.forEach { preset ->
                             FilterChip(
-                                selected = baseUrl == preset.defaultBaseUrl && selectedType == preset.type,
+                                selected = selectedPresetId == preset.id ||
+                                    (baseUrl == preset.defaultBaseUrl && selectedType == preset.type),
                                 onClick = {
+                                    selectedPresetId = preset.id
                                     selectedType = preset.type
                                     if (name.isBlank() || ProviderPresets.all.any { it.displayName == name || it.displayNameAr == name }) {
                                         name = if (language == AppLanguage.AR) preset.displayNameAr else preset.displayName
@@ -209,7 +219,15 @@ fun ProviderEditorDialog(
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
-                    label = { Text(strings.apiKeyLabel) },
+                    label = {
+                        Text(
+                            if (selectedPreset?.requiresApiKey == false) {
+                                "${strings.apiKeyLabel} (Optional for local)"
+                            } else {
+                                strings.apiKeyLabel
+                            }
+                        )
+                    },
                     placeholder = if (existing?.hasKey == true) {
                         { Text("${strings.apiKeySavedHint} (${existing.maskedKey ?: "••••"})") }
                     } else null,
@@ -290,7 +308,8 @@ fun ModelManagerDialog(
     onSaveModel: (String, ProviderCapabilities, Double, Double) -> Unit,
     onDeleteModel: (String) -> Unit,
     onSetDefault: (String) -> Unit,
-    onSetUtility: (String) -> Unit
+    onSetUtility: (String) -> Unit,
+    onProbeModel: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     var manualModelId by remember { mutableStateOf("") }
     var editingModel by remember { mutableStateOf<ModelWithCapabilities?>(null) }
@@ -380,11 +399,27 @@ fun ModelManagerDialog(
                                     )
                                 }
                             }
+                            val pricingLabel = when {
+                                item.entity.inputPricePer1M > 0.0 || item.entity.outputPricePer1M > 0.0 -> {
+                                    val tag = if (item.capabilities.pricingVerified) "" else " est."
+                                    "In $${item.entity.inputPricePer1M}/1M | Out $${item.entity.outputPricePer1M}/1M$tag"
+                                }
+                                item.capabilities.pricingVerified -> "Free / Local ($0 verified)"
+                                else -> "Unpriced ($0.00 unverified)"
+                            }
                             Text(
-                                text = "Ctx: ${item.capabilities.contextWindow} | In $${item.entity.inputPricePer1M}/1M | Out $${item.entity.outputPricePer1M}/1M",
+                                text = "Ctx: ${item.capabilities.contextWindow} | $pricingLabel",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            item.capabilities.probeSummary?.let { summary ->
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Probed: $summary",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             Spacer(modifier = Modifier.height(6.dp))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 FilterChip(
@@ -403,6 +438,14 @@ fun ModelManagerDialog(
                                     } else null,
                                     label = { Text(strings.setUtilityBtn) }
                                 )
+                                if (providerDetails.provider.type != ProviderType.VIDEO_ENDPOINT) {
+                                    TextButton(
+                                        onClick = { onProbeModel(item.entity.modelId, false) },
+                                        modifier = Modifier.testTag("probe_model_btn_${item.entity.modelId}")
+                                    ) {
+                                        Text("Probe")
+                                    }
+                                }
                                 TextButton(onClick = { editingModel = item }) {
                                     Text(strings.editBtn)
                                 }
@@ -459,6 +502,9 @@ private fun CapabilityEditorDialog(
                 CapabilityToggle("Native Code Exec", caps.nativeCodeExecution) { caps = caps.copy(nativeCodeExecution = it) }
                 CapabilityToggle("JSON Mode", caps.jsonMode) { caps = caps.copy(jsonMode = it) }
                 CapabilityToggle("Video Generation", caps.videoGeneration) { caps = caps.copy(videoGeneration = it) }
+                CapabilityToggle("Verified Free / Local ($0)", caps.pricingVerified) {
+                    caps = caps.copy(pricingVerified = it)
+                }
 
                 OutlinedTextField(
                     value = contextText,
@@ -470,14 +516,14 @@ private fun CapabilityEditorDialog(
                 OutlinedTextField(
                     value = inPriceText,
                     onValueChange = { inPriceText = it },
-                    label = { Text("Input USD / 1M") },
+                    label = { Text("Input USD / 1M (max 500)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true
                 )
                 OutlinedTextField(
                     value = outPriceText,
                     onValueChange = { outPriceText = it },
-                    label = { Text("Output USD / 1M") },
+                    label = { Text("Output USD / 1M (max 500)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true
                 )
@@ -485,13 +531,16 @@ private fun CapabilityEditorDialog(
         },
         confirmButton = {
             Button(onClick = {
+                val safeIn = (inPriceText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 500.0)
+                val safeOut = (outPriceText.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 500.0)
                 val updatedCaps = caps.copy(
-                    contextWindow = contextText.toIntOrNull()?.coerceAtLeast(1024) ?: caps.contextWindow
+                    contextWindow = contextText.toIntOrNull()?.coerceAtLeast(1024) ?: caps.contextWindow,
+                    pricingVerified = caps.pricingVerified || safeIn > 0.0 || safeOut > 0.0
                 )
                 onSave(
                     updatedCaps,
-                    inPriceText.toDoubleOrNull() ?: 0.0,
-                    outPriceText.toDoubleOrNull() ?: 0.0
+                    safeIn,
+                    safeOut
                 )
             }) {
                 Text(strings.saveBtn)

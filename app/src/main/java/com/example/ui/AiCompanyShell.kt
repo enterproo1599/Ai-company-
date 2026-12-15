@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.FolderOpen
@@ -25,10 +26,12 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.ViewKanban
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +41,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -45,6 +52,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -90,9 +100,16 @@ import com.example.ui.screens.ProviderDashboardState
 import com.example.ui.screens.SettingsScreen
 import com.example.data.room.entity.ReviewEntity
 import com.example.data.tools.SearchProviderKind
+import com.example.domain.models.RouteScopeKind
+import com.example.domain.models.RoutingProfile
 import com.example.domain.repository.PendingAttachment
 import com.example.ui.screens.DeliveryScreen
+import com.example.ui.screens.QuickRouteSwitcherSheet
+import com.example.ui.screens.RoutingBannerEvent
+import com.example.ui.screens.RoutingScreen
+import com.example.ui.screens.RoutingUiState
 import com.example.ui.screens.TaskResultScreen
+import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.rememberAppStrings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -124,6 +141,7 @@ fun AiCompanyShell(
     onDeleteModel: (String) -> Unit = {},
     onSetDefaultModel: (String, String) -> Unit = { _, _ -> },
     onSetUtilityModel: (String, String) -> Unit = { _, _ -> },
+    onProbeModel: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onSelectPlaygroundProvider: (String) -> Unit = {},
     onSelectPlaygroundModel: (String) -> Unit = {},
     onAttachPlaygroundImage: (Context, Uri) -> Unit = { _, _ -> },
@@ -201,13 +219,42 @@ fun AiCompanyShell(
     onSaveLimits: (com.example.domain.models.CompanyLimitsConfig) -> Unit = {},
     onToggleCompanyPaused: (Boolean) -> Unit = {},
     onToggleBiometric: (Boolean) -> Unit = {},
-    onExportZip: (Context, Uri) -> Unit = { _, _ -> },
-    onImportZip: (Context, Uri) -> Unit = { _, _ -> },
+    onExportZip: (Context, Uri, String?) -> Unit = { _, _, _ -> },
+    onImportZip: (Context, Uri, String?) -> Unit = { _, _, _ -> },
     onShowSettingsMessage: (String) -> Unit = {},
-    onRunDemoProject: (AppLanguage, (String) -> Unit) -> Unit = { _, _ -> }
+    onRunDemoProject: (AppLanguage, (String) -> Unit) -> Unit = { _, _ -> },
+    routingState: RoutingUiState = RoutingUiState(),
+    routingEvents: Flow<RoutingBannerEvent> = emptyFlow(),
+    onSelectRoutingProfile: (RoutingProfile) -> Unit = {},
+    onQuickSwitchRoute: (RouteScopeKind, String?, String, String) -> Unit = { _, _, _, _ -> },
+    onBulkApplyAllRoutes: (String, String) -> Unit = { _, _ -> },
+    onBulkApplyDeptRoutes: (String, String, String) -> Unit = { _, _, _ -> },
+    onResetAllRouteOverrides: () -> Unit = {},
+    onUndoRouteSwitch: () -> Unit = {},
+    onResetCircuitBreaker: (String) -> Unit = {},
+    onResetAllCircuits: () -> Unit = {},
+    onSaveProviderRateLimit: (String, Int, Long) -> Unit = { _, _, _ -> },
+    onClearScopeOverride: (RouteScopeKind, String) -> Unit = { _, _ -> }
 ) {
     val strings = rememberAppStrings(uiState.language)
+    val semanticColors = LocalSemanticColors.current
     val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showQuickRouteSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(routingEvents) {
+        routingEvents.collect { ev ->
+            val res = snackbarHostState.showSnackbar(
+                message = ev.message,
+                actionLabel = if (ev.canUndo) strings.undoLabel else null,
+                duration = SnackbarDuration.Short
+            )
+            if (res == SnackbarResult.ActionPerformed && ev.canUndo) {
+                onUndoRouteSwitch()
+            }
+        }
+    }
+
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val isSubScreen = currentDestination?.hasRoute(AppDestination.Playground::class) == true ||
@@ -216,7 +263,8 @@ fun AiCompanyShell(
         currentDestination?.hasRoute(AppDestination.EmployeeDm::class) == true ||
         currentDestination?.hasRoute(AppDestination.TaskResult::class) == true ||
         currentDestination?.hasRoute(AppDestination.Delivery::class) == true ||
-        currentDestination?.hasRoute(AppDestination.AuditLog::class) == true
+        currentDestination?.hasRoute(AppDestination.AuditLog::class) == true ||
+        currentDestination?.hasRoute(AppDestination.Routing::class) == true
 
     val tabs = listOf(
         NavTabItem(
@@ -279,6 +327,7 @@ fun AiCompanyShell(
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 if (!isSubScreen) {
                     TopAppBar(
@@ -327,6 +376,44 @@ fun AiCompanyShell(
                             }
                         },
                         actions = {
+                            val activeRouteLabel = routingState.liveSnapshot.defaultRoute?.modelId
+                                ?.substringAfterLast('/')
+                                ?: dashboardState.defaultModel.modelId?.substringAfterLast('/')
+                                ?: strings.routingNoDefaultModel
+                            val hasOpenCircuit = routingState.liveSnapshot.hasOpenCircuit
+                            Surface(
+                                onClick = { showQuickRouteSheet = true },
+                                color = if (hasOpenCircuit) {
+                                    semanticColors.warning.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                },
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .testTag("topbar_route_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (hasOpenCircuit) Icons.Outlined.WarningAmber else Icons.Outlined.Route,
+                                        contentDescription = strings.routingChipDesc,
+                                        tint = if (hasOpenCircuit) semanticColors.warning else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = activeRouteLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 128.dp)
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = {
                                     val nextLang = if (uiState.language == AppLanguage.AR) {
@@ -669,6 +756,7 @@ fun AiCompanyShell(
                                 onDeleteModel = onDeleteModel,
                                 onSetDefaultModel = onSetDefaultModel,
                                 onSetUtilityModel = onSetUtilityModel,
+                                onProbeModel = onProbeModel,
                                 onOpenPlayground = { navController.navigate(AppDestination.Playground) },
                                 onRetry = onRetrySettings,
                                 onSaveSearchSettings = onSaveSearchSettings,
@@ -682,13 +770,33 @@ fun AiCompanyShell(
                                 onOpenAuditDashboard = { navController.navigate(AppDestination.AuditLog) },
                                 onExportZip = onExportZip,
                                 onImportZip = onImportZip,
-                                onShowSettingsMessage = onShowSettingsMessage
+                                onShowSettingsMessage = onShowSettingsMessage,
+                                onOpenRouting = { navController.navigate(AppDestination.Routing) }
                             )
                         }
                         composable<AppDestination.AuditLog> {
                             com.example.ui.screens.AuditLogScreen(
                                 strings = strings,
                                 uiState = auditState,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable<AppDestination.Routing> {
+                            val defaultRoute = routingState.liveSnapshot.defaultRoute
+                            RoutingScreen(
+                                strings = strings,
+                                language = uiState.language,
+                                uiState = routingState,
+                                onSelectProfile = onSelectRoutingProfile,
+                                onResetCircuit = onResetCircuitBreaker,
+                                onResetAllCircuits = onResetAllCircuits,
+                                onSaveRateLimit = onSaveProviderRateLimit,
+                                onClearOverride = onClearScopeOverride,
+                                onApplyDefaultToAll = { provId, modelId ->
+                                    onBulkApplyAllRoutes(provId, modelId)
+                                },
+                                onResetAllOverrides = onResetAllRouteOverrides,
+                                onUndo = onUndoRouteSwitch,
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -709,6 +817,25 @@ fun AiCompanyShell(
                     }
                 }
             }
+        }
+
+        if (showQuickRouteSheet) {
+            val activeProjectId = (commandState as? ScreenUiState.Content)?.data?.activeProject?.id
+                ?: (planReviewState as? ScreenUiState.Content)?.data?.project?.id
+            QuickRouteSwitcherSheet(
+                strings = strings,
+                language = uiState.language,
+                uiState = routingState,
+                activeProjectId = activeProjectId,
+                onDismiss = { showQuickRouteSheet = false },
+                onSelectProfile = onSelectRoutingProfile,
+                onSwitchRoute = onQuickSwitchRoute,
+                onBulkApplyAll = onBulkApplyAllRoutes,
+                onBulkApplyDept = onBulkApplyDeptRoutes,
+                onResetOverrides = onResetAllRouteOverrides,
+                onUndo = onUndoRouteSwitch,
+                onOpenRoutingScreen = { navController.navigate(AppDestination.Routing) }
+            )
         }
     }
 }

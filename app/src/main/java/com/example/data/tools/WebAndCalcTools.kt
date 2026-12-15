@@ -46,6 +46,12 @@ data class SearchResultItem(
     val snippet: String
 )
 
+data class WebSearchReport(
+    val items: List<SearchResultItem>,
+    val providerUsed: String,
+    val attemptedPaths: List<String>
+)
+
 /**
  * Fetches and cleans public http(s) web pages using OkHttp + Jsoup.
  * Strictly blocks file://, content://, and loopback/private targets unless explicitly enabled.
@@ -153,14 +159,17 @@ class WebReaderTool(
 }
 
 /**
- * Executes real web searches via Tavily, Brave, or Serper using the key stored in KeyVault.
- * Never returns fake search results when unconfigured.
+ * Executes real web searches via Tavily, Brave, or Serper using KeyVault keys,
+ * and gracefully falls back through public web endpoints (DuckDuckGo HTML / Wikipedia OpenSearch)
+ * when primary search providers are unconfigured or fail. Never fabricates results.
  */
 class WebSearchTool(
     baseClient: OkHttpClient,
     private val database: AppDatabase,
     private val keyVault: KeyVault,
-    private val endpointOverrides: Map<SearchProviderKind, String> = emptyMap()
+    private val endpointOverrides: Map<SearchProviderKind, String> = emptyMap(),
+    private val fallbackDdgEndpoint: String = "https://html.duckduckgo.com/html/",
+    private val fallbackWikiEndpoint: String = "https://en.wikipedia.org/w/api.php"
 ) {
     companion object {
         const val KEY_SEARCH_PROVIDER = "search_provider_kind"
@@ -190,6 +199,113 @@ class WebSearchTool(
                 SearchProviderKind.TAVILY -> searchTavily(endpoint, apiKey, cleanQuery, limit)
                 SearchProviderKind.BRAVE -> searchBrave(endpoint, apiKey, cleanQuery, limit)
                 SearchProviderKind.SERPER -> searchSerper(endpoint, apiKey, cleanQuery, limit)
+            }
+        }
+    }
+
+    suspend fun searchResilient(query: String, maxResults: Int = 5): WebSearchReport = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        val limit = maxResults.coerceIn(1, 10)
+        val attempted = mutableListOf<String>()
+        if (cleanQuery.isEmpty()) {
+            return@withContext WebSearchReport(emptyList(), "none", listOf("validation: empty query"))
+        }
+
+        val kind = SearchProviderKind.fromId(database.storageDao().getSetting(KEY_SEARCH_PROVIDER))
+        val apiKey = keyVault.getKey(SEARCH_KEY_ALIAS)?.takeIf { it.isNotBlank() }
+        if (apiKey != null) {
+            val endpoint = endpointOverrides[kind] ?: kind.defaultEndpoint
+            val primaryAttempt = runCatching {
+                when (kind) {
+                    SearchProviderKind.TAVILY -> searchTavily(endpoint, apiKey, cleanQuery, limit)
+                    SearchProviderKind.BRAVE -> searchBrave(endpoint, apiKey, cleanQuery, limit)
+                    SearchProviderKind.SERPER -> searchSerper(endpoint, apiKey, cleanQuery, limit)
+                }
+            }
+            val items = primaryAttempt.getOrNull().orEmpty()
+            if (primaryAttempt.isSuccess && items.isNotEmpty()) {
+                attempted.add("${kind.label}: ${items.size} results")
+                return@withContext WebSearchReport(items, kind.label, attempted)
+            }
+            val err = primaryAttempt.exceptionOrNull()?.message ?: "0 results"
+            attempted.add("${kind.label}: unavailable ($err)")
+        } else {
+            attempted.add("${kind.label}: no API key configured")
+        }
+
+        // Public fallback 1: DuckDuckGo HTML
+        val ddgAttempt = runCatching { searchDuckDuckGoHtml(cleanQuery, limit) }
+        val ddgItems = ddgAttempt.getOrNull().orEmpty()
+        if (ddgAttempt.isSuccess && ddgItems.isNotEmpty()) {
+            attempted.add("DuckDuckGo HTML fallback: ${ddgItems.size} results")
+            return@withContext WebSearchReport(ddgItems, "DuckDuckGo HTML fallback", attempted)
+        }
+        attempted.add("DuckDuckGo HTML fallback: ${ddgAttempt.exceptionOrNull()?.message ?: "0 results"}")
+
+        // Public fallback 2: Wikipedia OpenSearch API
+        val wikiAttempt = runCatching { searchWikipedia(cleanQuery, limit) }
+        val wikiItems = wikiAttempt.getOrNull().orEmpty()
+        if (wikiAttempt.isSuccess && wikiItems.isNotEmpty()) {
+            attempted.add("Wikipedia OpenSearch fallback: ${wikiItems.size} results")
+            return@withContext WebSearchReport(wikiItems, "Wikipedia OpenSearch", attempted)
+        }
+        attempted.add("Wikipedia OpenSearch fallback: ${wikiAttempt.exceptionOrNull()?.message ?: "0 results"}")
+
+        WebSearchReport(
+            items = emptyList(),
+            providerUsed = "unavailable",
+            attemptedPaths = attempted
+        )
+    }
+
+    private fun searchDuckDuckGoHtml(query: String, limit: Int): List<SearchResultItem> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "$fallbackDdgEndpoint?q=$encoded"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "AICompany-ResearchBot/1.0")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("DuckDuckGo HTTP ${resp.code}")
+            val doc = Jsoup.parse(resp.body?.string().orEmpty(), url)
+            val results = mutableListOf<SearchResultItem>()
+            for (el in doc.select("div.result, div.results_links")) {
+                val anchor = el.selectFirst("a.result__a") ?: continue
+                val href = anchor.absUrl("href").ifBlank { anchor.attr("href") }.trim()
+                if (!href.startsWith("http://") && !href.startsWith("https://")) continue
+                val title = anchor.text().trim()
+                val snippet = el.selectFirst("a.result__snippet, div.result__snippet")?.text()?.trim().orEmpty()
+                results.add(SearchResultItem(title = title.ifBlank { href }, url = href, snippet = snippet))
+                if (results.size >= limit) break
+            }
+            return results
+        }
+    }
+
+    private fun searchWikipedia(query: String, limit: Int): List<SearchResultItem> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "$fallbackWikiEndpoint?action=opensearch&search=$encoded&limit=$limit&namespace=0&format=json"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "AICompany-ResearchBot/1.0")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("Wikipedia HTTP ${resp.code}")
+            val arr = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonArray
+            if (arr.size < 4) return emptyList()
+            val titles = arr[1].jsonArray
+            val snippets = arr[2].jsonArray
+            val urls = arr[3].jsonArray
+            val count = minOf(titles.size, urls.size, limit)
+            return (0 until count).mapNotNull { i ->
+                val resUrl = urls[i].jsonPrimitive.content.trim()
+                if (!resUrl.startsWith("http")) null else SearchResultItem(
+                    title = titles[i].jsonPrimitive.content.trim(),
+                    url = resUrl,
+                    snippet = snippets.getOrNull(i)?.jsonPrimitive?.content?.trim().orEmpty()
+                )
             }
         }
     }

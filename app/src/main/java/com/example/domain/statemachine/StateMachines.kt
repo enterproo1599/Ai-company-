@@ -84,13 +84,14 @@ object TaskStateMachine {
     fun canTransition(
         from: TaskStatus,
         to: TaskStatus,
-        reworkCount: Int = 0
+        reworkCount: Int = 0,
+        maxReworkCount: Int = MAX_REWORK_COUNT
     ): Boolean = when (from) {
         TaskStatus.Backlog -> to == TaskStatus.InProgress
         TaskStatus.InProgress -> to == TaskStatus.InReview || to == TaskStatus.Blocked
         TaskStatus.InReview -> to == TaskStatus.Done || to == TaskStatus.Rework
         TaskStatus.Rework -> when (to) {
-            TaskStatus.InProgress -> reworkCount < MAX_REWORK_COUNT
+            TaskStatus.InProgress -> reworkCount < maxReworkCount.coerceIn(1, 5)
             TaskStatus.Blocked -> true
             else -> false
         }
@@ -101,11 +102,13 @@ object TaskStateMachine {
     fun requireTransition(
         from: TaskStatus,
         to: TaskStatus,
-        reworkCount: Int = 0
+        reworkCount: Int = 0,
+        maxReworkCount: Int = MAX_REWORK_COUNT
     ): TaskStatus {
-        if (!canTransition(from, to, reworkCount)) {
-            val detail = if (from == TaskStatus.Rework && to == TaskStatus.InProgress && reworkCount >= MAX_REWORK_COUNT) {
-                "reworkCount=$reworkCount reached max $MAX_REWORK_COUNT; must escalate to Blocked"
+        val effectiveLimit = maxReworkCount.coerceIn(1, 5)
+        if (!canTransition(from, to, reworkCount, effectiveLimit)) {
+            val detail = if (from == TaskStatus.Rework && to == TaskStatus.InProgress && reworkCount >= effectiveLimit) {
+                "reworkCount=$reworkCount reached max $effectiveLimit; must escalate to Blocked"
             } else null
             throw InvalidStateTransitionException("Task", from.name, to.name, detail)
         }

@@ -64,10 +64,14 @@ class AgentTurnLoop(
     companion object {
         const val KEY_MAX_STEPS_PER_TASK = "limit_max_steps_per_task"
         const val KEY_PER_EMPLOYEE_CAP_USD = "limit_per_employee_usd"
+        const val KEY_PER_TASK_CAP_USD = "limit_per_task_usd"
+        const val KEY_DAILY_SPEND_CAP_USD = "limit_daily_spend_usd"
         const val KEY_COMPANY_PAUSED = "company_paused"
         const val KEY_PROJECT_PAUSED_PREFIX = "project_paused_"
-        const val DEFAULT_MAX_STEPS = 12
-        const val DEFAULT_PER_EMPLOYEE_CAP_USD = 0.50
+        const val DEFAULT_MAX_STEPS = 20
+        const val DEFAULT_PER_EMPLOYEE_CAP_USD = 5.00
+        const val DEFAULT_PER_TASK_CAP_USD = 3.00
+        const val DEFAULT_DAILY_SPEND_CAP_USD = 25.00
         const val LOOP_REPEAT_THRESHOLD = 3
     }
 
@@ -89,7 +93,14 @@ class AgentTurnLoop(
             return TurnOutcome.Failed(blockReason)
         }
 
-        val routes = modelResolver.resolveForEmployee(employee.id)
+        val allowedTools = toolExecutor.getAllowedTools(employee, project.id)
+        val routes = modelResolver.resolveForContext(
+            employeeId = employee.id,
+            projectId = project.id,
+            taskId = task.id,
+            departmentId = employee.departmentId,
+            requireTools = allowedTools.isNotEmpty()
+        )
         if (routes.primary == null && routes.fallback == null) {
             return TurnOutcome.Failed("No enabled LLM provider/model configured for ${employee.name}.")
         }
@@ -101,7 +112,8 @@ class AgentTurnLoop(
             ?.models
             ?.firstOrNull { it.entity.modelId == primaryRoute.modelId }
         val contextWindow = modelMeta?.capabilities?.contextWindow ?: 32_000
-        val supportsToolCalling = modelMeta?.capabilities?.toolCalling ?: false
+        var supportsToolCalling = modelMeta?.capabilities?.toolCalling ?: false
+        var useStructuredFallback = allowedTools.isNotEmpty() && !supportsToolCalling
 
         val handbook = organizationRepository.getCompanyHandbook()
         val memories = organizationRepository.getRelevantMemories(
@@ -109,8 +121,6 @@ class AgentTurnLoop(
             query = "${task.title} ${task.description}",
             limit = 5
         )
-        val allowedTools = toolExecutor.getAllowedTools(employee, project.id)
-        val useStructuredFallback = allowedTools.isNotEmpty() && !supportsToolCalling
 
         val briefAndPlanSummary = buildBriefAndPlanSummary(project)
         val depOutputs = loadDependencyOutputs(project.id, task.id)
@@ -125,7 +135,7 @@ class AgentTurnLoop(
             append("Acceptance Criteria: ${task.acceptanceCriteria}")
             if (task.reworkCount > 0 || !task.blockedReason.isNullOrBlank() || priorReviews.isNotEmpty()) {
                 appendLine()
-                appendLine("REWORK REQUIRED (Attempt #${task.reworkCount + 1}):")
+                appendLine("REWORK REQUIRED / CORRECTIVE FEEDBACK (Attempt #${task.reworkCount + 1}):")
                 if (!task.blockedReason.isNullOrBlank()) {
                     appendLine("- Feedback: ${task.blockedReason}")
                 }
@@ -137,9 +147,20 @@ class AgentTurnLoop(
         }
 
         val maxSteps = database.storageDao().getSetting(KEY_MAX_STEPS_PER_TASK)
-            ?.toIntOrNull()?.coerceIn(1, 50) ?: DEFAULT_MAX_STEPS
+            ?.toIntOrNull()?.coerceIn(1, 60) ?: DEFAULT_MAX_STEPS
         val perEmployeeCap = database.storageDao().getSetting(KEY_PER_EMPLOYEE_CAP_USD)
-            ?.toDoubleOrNull()?.coerceAtLeast(0.001) ?: DEFAULT_PER_EMPLOYEE_CAP_USD
+            ?.toDoubleOrNull()?.coerceAtLeast(0.01) ?: DEFAULT_PER_EMPLOYEE_CAP_USD
+        val perTaskCap = database.storageDao().getSetting(KEY_PER_TASK_CAP_USD)
+            ?.toDoubleOrNull()?.coerceAtLeast(0.01) ?: DEFAULT_PER_TASK_CAP_USD
+        val dailyCap = database.storageDao().getSetting(KEY_DAILY_SPEND_CAP_USD)
+            ?.toDoubleOrNull()?.coerceAtLeast(0.05) ?: DEFAULT_DAILY_SPEND_CAP_USD
+        val priorTaskCost = task.resultJson?.let { raw ->
+            runCatching { json.decodeFromString<TaskResultPayload>(raw).totalCostUsd }.getOrNull()
+                ?: runCatching {
+                    val obj = json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject
+                    (obj?.get("totalCostUsd") as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
+                }.getOrNull()
+        } ?: 0.0
 
         val history = mutableListOf<ChatMessage>(
             ChatMessage(
@@ -155,6 +176,7 @@ class AgentTurnLoop(
         var totalCost = 0.0
         var lastModelUsed = primaryRoute.modelId
         var usedAnyFallback = false
+        var validationRepairCount = 0
 
         for (step in 1..maxSteps) {
             coroutineContext.ensureActive()
@@ -163,18 +185,34 @@ class AgentTurnLoop(
                 return TurnOutcome.Paused("Execution paused by Chairman.", forBudget = false)
             }
 
-            // Enforce project & per-employee budget caps before issuing call
+            // Enforce daily, project, per-task, and per-employee budget caps before issuing call
+            val dayStartMs = startOfTodayUtcMs()
+            val dailySpend = database.storageDao().getSpendSinceUsd(dayStartMs)
+            if (dailySpend >= dailyCap) {
+                return TurnOutcome.Paused(
+                    reason = "Daily spend cap ($${String.format(java.util.Locale.US, "%.2f", dailyCap)}) reached ($${String.format(java.util.Locale.US, "%.4f", dailySpend)} spent today).",
+                    forBudget = true
+                )
+            }
             val projSpend = database.storageDao().getProjectSpendUsd(project.id)
             if (project.budgetCapUsd > 0.0 && projSpend >= project.budgetCapUsd) {
                 return TurnOutcome.Paused(
-                    reason = "Project budget cap ($${project.budgetCapUsd}) reached (spent $${String.format(java.util.Locale.US, "%.4f", projSpend)}).",
+                    reason = "Project budget cap ($${String.format(java.util.Locale.US, "%.2f", project.budgetCapUsd)}) reached (spent $${String.format(java.util.Locale.US, "%.4f", projSpend)}).",
+                    forBudget = true
+                )
+            }
+            val taskSpendSoFar = priorTaskCost + totalCost
+            if (taskSpendSoFar >= perTaskCap) {
+                return TurnOutcome.Paused(
+                    reason = "Per-task budget cap ($${String.format(java.util.Locale.US, "%.2f", perTaskCap)}) reached on '${task.title}' (spent $${String.format(java.util.Locale.US, "%.4f", taskSpendSoFar)}).",
                     forBudget = true
                 )
             }
             val empSpend = database.storageDao().getEmployeeProjectSpendUsd(project.id, employee.id)
             if (empSpend >= perEmployeeCap) {
-                return TurnOutcome.Failed(
-                    "Per-employee budget cap ($$perEmployeeCap) exceeded for ${employee.name} (spent $${String.format(java.util.Locale.US, "%.4f", empSpend)})."
+                return TurnOutcome.Paused(
+                    reason = "Per-employee budget cap ($${String.format(java.util.Locale.US, "%.2f", perEmployeeCap)}) reached for ${employee.name} (spent $${String.format(java.util.Locale.US, "%.4f", empSpend)}).",
+                    forBudget = true
                 )
             }
 
@@ -269,16 +307,45 @@ class AgentTurnLoop(
 
             val rawStepText = textBuffer.toString().trim()
             if (stepError != null && rawStepText.isEmpty() && emittedToolCalls.isEmpty()) {
+                // Auto-downgrade toolCalling capability when native tool parameter is rejected by endpoint/model
+                if (!useStructuredFallback && allowedTools.isNotEmpty() && isNativeToolUnsupportedError(stepError!!)) {
+                    autoDowngradeToolCapability(activeRouteForStep, stepError!!)
+                    supportsToolCalling = false
+                    useStructuredFallback = true
+                    usedAnyFallback = true
+                    continue
+                }
                 return TurnOutcome.Failed("Provider call failed on step $step: $stepError")
             }
 
-            // Resolve tool calls (native OR structured fallback)
-            val resolvedCalls = if (emittedToolCalls.isNotEmpty()) {
-                emittedToolCalls
-            } else if (useStructuredFallback) {
-                parseStructuredToolFallback(rawStepText, step)
+            // Resolve tool calls (native OR deterministic structured-output parser, even if native model printed JSON)
+            val parsedStructured = if (emittedToolCalls.isEmpty()) {
+                StructuredToolCallParser.parseAndValidate(rawStepText, step, allowedTools)
             } else {
-                emptyList()
+                StructuredParseOutcome.NotStructured
+            }
+
+            if (parsedStructured is StructuredParseOutcome.ValidationError && validationRepairCount < 2) {
+                validationRepairCount++
+                history.add(ChatMessage(MessageRole.ASSISTANT, listOf(Part.Text(rawStepText))))
+                history.add(
+                    ChatMessage(
+                        MessageRole.USER,
+                        listOf(
+                            Part.Text(
+                                "Tool call validation failed: ${parsedStructured.message} " +
+                                    "Output valid JSON: {\"action\":\"tool_call\",\"tool\":\"...\",\"arguments\":{...}} or {\"action\":\"final\",\"answer\":\"...\"}."
+                            )
+                        )
+                    )
+                )
+                continue
+            }
+
+            val resolvedCalls = when {
+                emittedToolCalls.isNotEmpty() -> emittedToolCalls
+                parsedStructured is StructuredParseOutcome.ToolCalls -> parsedStructured.calls
+                else -> emptyList()
             }
 
             if (resolvedCalls.isNotEmpty()) {
@@ -296,11 +363,12 @@ class AgentTurnLoop(
 
                 val assistantParts = buildList {
                     if (rawStepText.isNotEmpty()) add(Part.Text(rawStepText))
-                    if (!useStructuredFallback) addAll(resolvedCalls)
+                    if (emittedToolCalls.isNotEmpty()) addAll(resolvedCalls)
                 }
                 history.add(ChatMessage(MessageRole.ASSISTANT, assistantParts))
 
                 val toolResultParts = mutableListOf<Part>()
+                val useTextToolResult = useStructuredFallback || emittedToolCalls.isEmpty()
                 for (call in resolvedCalls) {
                     val startMs = System.currentTimeMillis()
                     val outcome = toolExecutor.executeTool(project.id, task.id, employee, call)
@@ -317,7 +385,7 @@ class AgentTurnLoop(
                         )
                     )
                     val wrapped = UntrustedEnvelope.wrap(call.name, outcome.source, outcome.content)
-                    if (useStructuredFallback) {
+                    if (useTextToolResult) {
                         toolResultParts.add(Part.Text(wrapped))
                     } else {
                         toolResultParts.add(
@@ -330,13 +398,16 @@ class AgentTurnLoop(
                         )
                     }
                 }
-                val resultRole = if (useStructuredFallback) MessageRole.USER else MessageRole.TOOL
+                val resultRole = if (useTextToolResult) MessageRole.USER else MessageRole.TOOL
                 history.add(ChatMessage(resultRole, toolResultParts))
                 continue
             }
 
             // Final answer path
-            val finalAnswer = extractStructuredFinalAnswer(rawStepText, useStructuredFallback)
+            val finalAnswer = when (parsedStructured) {
+                is StructuredParseOutcome.FinalAnswer -> parsedStructured.answer
+                else -> extractStructuredFinalAnswer(rawStepText, useStructuredFallback)
+            }
             if (finalAnswer.isBlank()) {
                 return TurnOutcome.Failed("Model produced empty output on step $step.")
             }
@@ -363,6 +434,56 @@ class AgentTurnLoop(
         }
 
         return TurnOutcome.Failed("Task exceeded max step limit ($maxSteps) without producing a final answer.")
+    }
+
+    private fun startOfTodayUtcMs(): Long {
+        val cal = java.util.Calendar.getInstance()
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+
+    private fun isNativeToolUnsupportedError(errorMessage: String): Boolean {
+        val lower = errorMessage.lowercase()
+        val mentionsToolParam = lower.contains("tool") || lower.contains("function")
+        val mentionsUnsupported = lower.contains("not support") ||
+            lower.contains("unsupported") ||
+            lower.contains("unknown field") ||
+            lower.contains("unrecognized") ||
+            lower.contains("invalid parameter") ||
+            lower.contains("400")
+        return mentionsToolParam && mentionsUnsupported
+    }
+
+    private suspend fun autoDowngradeToolCapability(route: ModelRoute, errorDetail: String) {
+        val providers = providerRepository.observeProviders().first()
+        val model = providers.firstOrNull { it.provider.id == route.providerId }
+            ?.models?.firstOrNull { it.entity.modelId == route.modelId }
+            ?: return
+        if (!model.capabilities.toolCalling) return
+        val updatedCaps = model.capabilities.copy(
+            toolCalling = false,
+            lastProbedAt = System.currentTimeMillis(),
+            probeSummary = "auto-downgraded: tools=structured-fallback"
+        )
+        providerRepository.saveModel(
+            providerId = route.providerId,
+            modelId = route.modelId,
+            capabilities = updatedCaps,
+            inputPricePer1M = model.entity.inputPricePer1M,
+            outputPricePer1M = model.entity.outputPricePer1M
+        )
+        database.storageDao().insertAuditLog(
+            AuditLogEntity(
+                id = UUID.randomUUID().toString(),
+                actor = "agent_turn_loop",
+                action = "CAPABILITY_AUTO_UPDATED",
+                detail = "Switched ${route.providerId}/${route.modelId} toolCalling=false after native tool error: ${errorDetail.take(160)}",
+                createdAt = System.currentTimeMillis()
+            )
+        )
     }
 
     private suspend fun verifyScopeAlignment(

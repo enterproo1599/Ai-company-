@@ -32,6 +32,10 @@ import com.example.data.room.entity.TaskEntity
 import com.example.data.room.entity.UsageRecordEntity
 import com.example.data.room.entity.VoteEntity
 
+import com.example.data.room.dao.LearningDao
+import com.example.data.room.entity.LearnedAdaptationRuleEntity
+import com.example.data.room.entity.LearningTelemetryEventEntity
+
 @Database(
     entities = [
         ProviderEntity::class,
@@ -56,9 +60,11 @@ import com.example.data.room.entity.VoteEntity
         KnowledgeChunkFtsEntity::class,
         AuditLogEntity::class,
         UsageRecordEntity::class,
-        SettingEntity::class
+        SettingEntity::class,
+        LearningTelemetryEventEntity::class,
+        LearnedAdaptationRuleEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(RoomConverters::class)
@@ -68,4 +74,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
     abstract fun collaborationDao(): CollaborationDao
     abstract fun storageDao(): StorageDao
+    abstract fun learningDao(): LearningDao
 }

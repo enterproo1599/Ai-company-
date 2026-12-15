@@ -359,6 +359,12 @@ class ReviewChainAndDeliveryTest {
             .build()
 
         val provRepo = seedProvider(client)
+        db.storageDao().putSetting(
+            com.example.data.room.entity.SettingEntity(
+                com.example.domain.models.CompanyLimitsConfig.KEY_REQUIRE_FINAL_SIGNOFF,
+                "true"
+            )
+        )
         db.projectDao().upsertProject(
             ProjectEntity(
                 id = "proj_deliv",
