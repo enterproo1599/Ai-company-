@@ -36,15 +36,18 @@ import com.example.domain.models.RouteScopeKind
 import com.example.ui.AiCompanyShell
 import com.example.ui.MainViewModel
 import com.example.ui.screens.AuditLogViewModel
+import com.example.ui.screens.AutomationsViewModel
 import com.example.ui.screens.CommandViewModel
 import com.example.ui.screens.CompanyViewModel
 import com.example.ui.screens.EmployeeDmViewModel
 import com.example.ui.screens.FilesViewModel
 import com.example.ui.screens.MeetingsViewModel
+import com.example.ui.screens.OperationsViewModel
 import com.example.ui.screens.PlanReviewViewModel
 import com.example.ui.screens.PlaygroundViewModel
 import com.example.ui.screens.RoutingViewModel
 import com.example.ui.screens.SettingsViewModel
+import com.example.ui.screens.SkillsViewModel
 import com.example.ui.theme.AiCompanyTheme
 import com.example.ui.theme.rememberAppStrings
 import org.koin.androidx.compose.koinViewModel
@@ -99,6 +102,9 @@ class MainActivity : FragmentActivity() {
             val filesViewModel: FilesViewModel = koinViewModel()
             val auditLogViewModel: AuditLogViewModel = koinViewModel()
             val routingViewModel: RoutingViewModel = koinViewModel()
+            val operationsViewModel: OperationsViewModel = koinViewModel()
+            val skillsViewModel: SkillsViewModel = koinViewModel()
+            val automationsViewModel: AutomationsViewModel = koinViewModel()
 
             val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
             val dashboardState by settingsViewModel.dashboardState.collectAsStateWithLifecycle()
@@ -111,6 +117,9 @@ class MainActivity : FragmentActivity() {
             val meetingsState by meetingsViewModel.uiState.collectAsStateWithLifecycle()
             val auditState by auditLogViewModel.uiState.collectAsStateWithLifecycle()
             val routingState by routingViewModel.uiState.collectAsStateWithLifecycle()
+            val operationsState by operationsViewModel.uiState.collectAsStateWithLifecycle()
+            val skillsState by skillsViewModel.uiState.collectAsStateWithLifecycle()
+            val automationsState by automationsViewModel.uiState.collectAsStateWithLifecycle()
 
             var isSessionUnlocked by remember { mutableStateOf(false) }
             var authError by remember { mutableStateOf<String?>(null) }
@@ -313,7 +322,42 @@ class MainActivity : FragmentActivity() {
                         onResetCircuitBreaker = routingViewModel::resetCircuitBreaker,
                         onResetAllCircuits = routingViewModel::resetAllCircuits,
                         onSaveProviderRateLimit = routingViewModel::saveRateLimit,
-                        onClearScopeOverride = routingViewModel::clearScopeOverride
+                        onClearScopeOverride = routingViewModel::clearScopeOverride,
+                        operationsState = operationsState,
+                        operationsEvents = operationsViewModel.events,
+                        onSelectOperationCategory = operationsViewModel::selectCategory,
+                        onOperationSearchChange = operationsViewModel::setSearchQuery,
+                        onDecideApproval = operationsViewModel::decideApproval,
+                        onClearOperationsLog = operationsViewModel::clearOperationsLog,
+                        onAddCuratedMemory = operationsViewModel::addCuratedMemory,
+                        skillsState = skillsState,
+                        skillsEvents = skillsViewModel.events,
+                        onSelectSkillCategory = skillsViewModel::selectCategory,
+                        onSkillSearchChange = skillsViewModel::setSearchQuery,
+                        onSaveSkill = skillsViewModel::saveSkill,
+                        onToggleSkill = skillsViewModel::toggleSkill,
+                        onDeleteSkill = skillsViewModel::deleteSkill,
+                        onImportSkillUri = skillsViewModel::importFromUri,
+                        onExportSkillsZipUri = skillsViewModel::exportAllToUri,
+                        automationsState = automationsState,
+                        automationsEvents = automationsViewModel.events,
+                        onCreateAutomation = automationsViewModel::createAutomation,
+                        onToggleAutomation = automationsViewModel::toggleAutomation,
+                        onRunAutomationNow = automationsViewModel::runNow,
+                        onDeleteAutomation = automationsViewModel::deleteAutomation,
+                        termuxSetupCommands = settingsViewModel.buildTermuxSetupText(),
+                        onToggleHermesSetting = settingsViewModel::setHermesBooleanSetting,
+                        onMountPhoneFolder = { uri, label, ro -> settingsViewModel.mountPhoneFolder(uri, label, ro) },
+                        onUnmountPhoneFolder = settingsViewModel::unmountPhoneFolder,
+                        onSaveMcpServer = settingsViewModel::saveMcpServer,
+                        onSyncMcpServer = settingsViewModel::syncMcpServer,
+                        onToggleMcpServer = settingsViewModel::toggleMcpServer,
+                        onDeleteMcpServer = settingsViewModel::deleteMcpServer,
+                        onSaveTermuxSettings = settingsViewModel::saveTermuxBridgeSettings,
+                        onTestTermuxBridge = settingsViewModel::testTermuxOrBridge,
+                        onSaveTelegramSettings = settingsViewModel::saveTelegramSettings,
+                        onTestTelegram = settingsViewModel::testTelegramBot,
+                        onPollTelegram = settingsViewModel::pollTelegramOnce
                     )
                 }
             }

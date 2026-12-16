@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.ViewKanban
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
@@ -234,7 +236,42 @@ fun AiCompanyShell(
     onResetCircuitBreaker: (String) -> Unit = {},
     onResetAllCircuits: () -> Unit = {},
     onSaveProviderRateLimit: (String, Int, Long) -> Unit = { _, _, _ -> },
-    onClearScopeOverride: (RouteScopeKind, String) -> Unit = { _, _ -> }
+    onClearScopeOverride: (RouteScopeKind, String) -> Unit = { _, _ -> },
+    operationsState: com.example.ui.screens.OperationsUiState = com.example.ui.screens.OperationsUiState(),
+    operationsEvents: Flow<String> = emptyFlow(),
+    onSelectOperationCategory: (String) -> Unit = {},
+    onOperationSearchChange: (String) -> Unit = {},
+    onDecideApproval: (com.example.data.room.entity.ApprovalEntity, Boolean) -> Unit = { _, _ -> },
+    onClearOperationsLog: () -> Unit = {},
+    onAddCuratedMemory: (String, String) -> Unit = { _, _ -> },
+    skillsState: com.example.ui.screens.SkillsUiState = com.example.ui.screens.SkillsUiState(),
+    skillsEvents: Flow<String> = emptyFlow(),
+    onSelectSkillCategory: (String) -> Unit = {},
+    onSkillSearchChange: (String) -> Unit = {},
+    onSaveSkill: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onToggleSkill: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteSkill: (String) -> Unit = {},
+    onImportSkillUri: (Context, Uri) -> Unit = { _, _ -> },
+    onExportSkillsZipUri: (Context, Uri) -> Unit = { _, _ -> },
+    automationsState: com.example.ui.screens.AutomationsUiState = com.example.ui.screens.AutomationsUiState(),
+    automationsEvents: Flow<String> = emptyFlow(),
+    onCreateAutomation: (String, String, String, Int, String, String?) -> Unit = { _, _, _, _, _, _ -> },
+    onToggleAutomation: (String, Boolean) -> Unit = { _, _ -> },
+    onRunAutomationNow: (String) -> Unit = {},
+    onDeleteAutomation: (String) -> Unit = {},
+    termuxSetupCommands: String = "",
+    onToggleHermesSetting: (String, Boolean) -> Unit = { _, _ -> },
+    onMountPhoneFolder: (Uri, String?, Boolean) -> Unit = { _, _, _ -> },
+    onUnmountPhoneFolder: (String) -> Unit = {},
+    onSaveMcpServer: (String, String, String, String?) -> Unit = { _, _, _, _ -> },
+    onSyncMcpServer: (String) -> Unit = {},
+    onToggleMcpServer: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteMcpServer: (String) -> Unit = {},
+    onSaveTermuxSettings: (String, String, String, String?, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onTestTermuxBridge: () -> Unit = {},
+    onSaveTelegramSettings: (Boolean, String, String?) -> Unit = { _, _, _ -> },
+    onTestTelegram: () -> Unit = {},
+    onPollTelegram: () -> Unit = {}
 ) {
     val strings = rememberAppStrings(uiState.language)
     val semanticColors = LocalSemanticColors.current
@@ -264,7 +301,9 @@ fun AiCompanyShell(
         currentDestination?.hasRoute(AppDestination.TaskResult::class) == true ||
         currentDestination?.hasRoute(AppDestination.Delivery::class) == true ||
         currentDestination?.hasRoute(AppDestination.AuditLog::class) == true ||
-        currentDestination?.hasRoute(AppDestination.Routing::class) == true
+        currentDestination?.hasRoute(AppDestination.Routing::class) == true ||
+        currentDestination?.hasRoute(AppDestination.Skills::class) == true ||
+        currentDestination?.hasRoute(AppDestination.Automations::class) == true
 
     val tabs = listOf(
         NavTabItem(
@@ -280,6 +319,13 @@ fun AiCompanyShell(
             selectedIcon = Icons.Filled.ViewKanban,
             unselectedIcon = Icons.Outlined.ViewKanban,
             testTag = "nav_projects"
+        ),
+        NavTabItem(
+            destination = AppDestination.Operations,
+            label = strings.tabOperations,
+            selectedIcon = Icons.Filled.MonitorHeart,
+            unselectedIcon = Icons.Outlined.MonitorHeart,
+            testTag = "nav_operations"
         ),
         NavTabItem(
             destination = AppDestination.Company,
@@ -476,8 +522,9 @@ fun AiCompanyShell(
                                     Text(
                                         text = tab.label,
                                         maxLines = 1,
+                                        softWrap = false,
                                         overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelMedium
+                                        style = MaterialTheme.typography.labelSmall
                                     )
                                 },
                                 modifier = Modifier.testTag(tab.testTag)
@@ -739,6 +786,47 @@ fun AiCompanyShell(
                                 ) {}
                             }
                         }
+                        composable<AppDestination.Operations> {
+                            com.example.ui.screens.OperationsScreen(
+                                strings = strings,
+                                uiState = operationsState,
+                                events = operationsEvents,
+                                onSelectCategory = onSelectOperationCategory,
+                                onSearchQueryChange = onOperationSearchChange,
+                                onDecideApproval = onDecideApproval,
+                                onClearLog = onClearOperationsLog,
+                                onOpenSkills = { navController.navigate(AppDestination.Skills) },
+                                onOpenAutomations = { navController.navigate(AppDestination.Automations) },
+                                onAddMemoryEntry = onAddCuratedMemory
+                            )
+                        }
+                        composable<AppDestination.Skills> {
+                            com.example.ui.screens.SkillsScreen(
+                                strings = strings,
+                                uiState = skillsState,
+                                events = skillsEvents,
+                                onSelectCategory = onSelectSkillCategory,
+                                onSearchQueryChange = onSkillSearchChange,
+                                onSaveSkill = onSaveSkill,
+                                onToggleSkill = onToggleSkill,
+                                onDeleteSkill = onDeleteSkill,
+                                onImportSkillUri = onImportSkillUri,
+                                onExportSkillsZipUri = onExportSkillsZipUri,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable<AppDestination.Automations> {
+                            com.example.ui.screens.AutomationsScreen(
+                                strings = strings,
+                                uiState = automationsState,
+                                events = automationsEvents,
+                                onCreateAutomation = onCreateAutomation,
+                                onToggleAutomation = onToggleAutomation,
+                                onRunNow = onRunAutomationNow,
+                                onDeleteAutomation = onDeleteAutomation,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
                         composable<AppDestination.Settings> {
                             SettingsScreen(
                                 strings = strings,
@@ -771,7 +859,23 @@ fun AiCompanyShell(
                                 onExportZip = onExportZip,
                                 onImportZip = onImportZip,
                                 onShowSettingsMessage = onShowSettingsMessage,
-                                onOpenRouting = { navController.navigate(AppDestination.Routing) }
+                                onOpenRouting = { navController.navigate(AppDestination.Routing) },
+                                termuxSetupCommands = termuxSetupCommands,
+                                onToggleHermesSetting = onToggleHermesSetting,
+                                onOpenOperations = { navigateToTab(AppDestination.Operations) },
+                                onOpenSkills = { navController.navigate(AppDestination.Skills) },
+                                onOpenAutomations = { navController.navigate(AppDestination.Automations) },
+                                onMountPhoneFolder = onMountPhoneFolder,
+                                onUnmountPhoneFolder = onUnmountPhoneFolder,
+                                onSaveMcpServer = onSaveMcpServer,
+                                onSyncMcpServer = onSyncMcpServer,
+                                onToggleMcpServer = onToggleMcpServer,
+                                onDeleteMcpServer = onDeleteMcpServer,
+                                onSaveTermuxSettings = onSaveTermuxSettings,
+                                onTestTermuxBridge = onTestTermuxBridge,
+                                onSaveTelegramSettings = onSaveTelegramSettings,
+                                onTestTelegram = onTestTelegram,
+                                onPollTelegram = onPollTelegram
                             )
                         }
                         composable<AppDestination.AuditLog> {

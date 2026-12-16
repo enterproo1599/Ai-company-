@@ -32,9 +32,17 @@ import com.example.data.room.entity.TaskEntity
 import com.example.data.room.entity.UsageRecordEntity
 import com.example.data.room.entity.VoteEntity
 
+import com.example.data.room.dao.HermesDao
 import com.example.data.room.dao.LearningDao
+import com.example.data.room.entity.AutomationEntity
+import com.example.data.room.entity.AutomationRunEntity
 import com.example.data.room.entity.LearnedAdaptationRuleEntity
 import com.example.data.room.entity.LearningTelemetryEventEntity
+import com.example.data.room.entity.McpServerEntity
+import com.example.data.room.entity.MountedFolderEntity
+import com.example.data.room.entity.OperationEventEntity
+import com.example.data.room.entity.SessionMessageFtsEntity
+import com.example.data.room.entity.SkillEntity
 
 @Database(
     entities = [
@@ -48,6 +56,7 @@ import com.example.data.room.entity.LearningTelemetryEventEntity
         TaskEntity::class,
         TaskDependencyEntity::class,
         MessageEntity::class,
+        SessionMessageFtsEntity::class,
         MeetingEntity::class,
         VoteEntity::class,
         ReviewEntity::class,
@@ -62,9 +71,15 @@ import com.example.data.room.entity.LearningTelemetryEventEntity
         UsageRecordEntity::class,
         SettingEntity::class,
         LearningTelemetryEventEntity::class,
-        LearnedAdaptationRuleEntity::class
+        LearnedAdaptationRuleEntity::class,
+        SkillEntity::class,
+        AutomationEntity::class,
+        AutomationRunEntity::class,
+        McpServerEntity::class,
+        MountedFolderEntity::class,
+        OperationEventEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(RoomConverters::class)
@@ -75,4 +90,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun collaborationDao(): CollaborationDao
     abstract fun storageDao(): StorageDao
     abstract fun learningDao(): LearningDao
+    abstract fun hermesDao(): HermesDao
 }

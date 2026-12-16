@@ -25,6 +25,15 @@ sealed interface AppDestination {
     data object Settings : AppDestination
 
     @Serializable
+    data object Operations : AppDestination
+
+    @Serializable
+    data object Skills : AppDestination
+
+    @Serializable
+    data object Automations : AppDestination
+
+    @Serializable
     data object Playground : AppDestination
 
     @Serializable

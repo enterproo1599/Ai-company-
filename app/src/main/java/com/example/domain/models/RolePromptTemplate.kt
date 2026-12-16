@@ -9,23 +9,71 @@ object RoleToolCatalog {
     const val WEB_READ = "web.read"
     const val FILE_READ = "file.read"
     const val FILE_WRITE = "file.write"
+    const val FILE_PATCH = "file.patch"
+    const val FILE_SEARCH = "file.search"
     const val WORKSPACE_LIST = "workspace.list"
     const val WORKSPACE_READ = "workspace.read"
+    const val DEVICE_LIST = "device.list_dir"
+    const val DEVICE_READ = "device.read_file"
+    const val DEVICE_WRITE = "device.write_file"
     const val KNOWLEDGE_SEARCH = "knowledge.search"
+    const val MEMORY_READ = "memory.read"
+    const val MEMORY_WRITE = "memory.write"
+    const val SESSION_SEARCH = "session.search"
+    const val SKILL_LIST = "skill.list"
+    const val SKILL_READ = "skill.read"
+    const val SKILL_MANAGE = "skill.manage"
+    const val DELEGATE_TASK = "delegate.task"
+    const val CRON_MANAGE = "cron.manage"
+    const val TERMUX_EXEC = "termux.exec"
+    const val TODO_MANAGE = "todo.manage"
     const val CALC_EVAL = "calc.eval"
     const val CALC_STATS = "calc.stats"
     const val MEDIA_VIDEO = "media.video"
     const val ORG_PROPOSE_HIRE = "org.propose_hire"
     const val PROJECT_CHANGE_REQUEST = "project.change_request"
 
+    val hermesCognitiveTools: List<String> = listOf(
+        MEMORY_READ,
+        MEMORY_WRITE,
+        SESSION_SEARCH,
+        SKILL_LIST,
+        SKILL_READ,
+        SKILL_MANAGE,
+        TODO_MANAGE,
+        DELEGATE_TASK,
+        CRON_MANAGE
+    )
+
+    val deviceFileTools: List<String> = listOf(
+        DEVICE_LIST,
+        DEVICE_READ,
+        DEVICE_WRITE
+    )
+
     val allTools: List<String> = listOf(
         WEB_SEARCH,
         WEB_READ,
         FILE_READ,
         FILE_WRITE,
+        FILE_PATCH,
+        FILE_SEARCH,
         WORKSPACE_LIST,
         WORKSPACE_READ,
+        DEVICE_LIST,
+        DEVICE_READ,
+        DEVICE_WRITE,
         KNOWLEDGE_SEARCH,
+        MEMORY_READ,
+        MEMORY_WRITE,
+        SESSION_SEARCH,
+        SKILL_LIST,
+        SKILL_READ,
+        SKILL_MANAGE,
+        DELEGATE_TASK,
+        CRON_MANAGE,
+        TERMUX_EXEC,
+        TODO_MANAGE,
         CALC_EVAL,
         CALC_STATS,
         MEDIA_VIDEO,

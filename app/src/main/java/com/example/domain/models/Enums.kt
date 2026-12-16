@@ -88,7 +88,10 @@ enum class ApprovalKind {
     CHANGE_REQUEST,
     EXTERNAL_ACTION,
     SIGN_OFF,
-    ESCALATION
+    ESCALATION,
+    TERMUX_COMMAND,
+    DEVICE_WRITE,
+    MCP_ACTION
 }
 
 @Serializable

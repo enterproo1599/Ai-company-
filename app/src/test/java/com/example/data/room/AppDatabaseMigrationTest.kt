@@ -100,7 +100,7 @@ class AppDatabaseMigrationTest {
 
         // Open with Room v3 + MIGRATION_1_2 + MIGRATION_2_3; Room validates every table, column, FK, index, and FTS4 table.
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3)
+            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3, AppDatabaseMigrations.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
 
@@ -126,7 +126,7 @@ class AppDatabaseMigrationTest {
         dbFile.delete()
 
         val db1 = Room.databaseBuilder(context, AppDatabase::class.java, "persistence-test.db")
-            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3)
+            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3, AppDatabaseMigrations.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
 
@@ -195,7 +195,7 @@ class AppDatabaseMigrationTest {
         db1.close()
 
         val db2 = Room.databaseBuilder(context, AppDatabase::class.java, "persistence-test.db")
-            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3)
+            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3, AppDatabaseMigrations.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
 
@@ -208,6 +208,61 @@ class AppDatabaseMigrationTest {
 
         val kbMatches = db2.storageDao().searchKnowledgeChunks("Keystore")
         assertEquals(1, kbMatches.size)
+        db2.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun hermesV4TablesAndSessionFtsTriggers_workAcrossReopen() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "hermes-v4-fts-test.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.delete()
+
+        val db1 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3, AppDatabaseMigrations.MIGRATION_3_4)
+            .allowMainThreadQueries()
+            .build()
+
+        db1.collaborationDao().insertMessage(
+            com.example.data.room.entity.MessageEntity(
+                id = "msg_fts_1",
+                scope = com.example.domain.models.MessageScope.OPS,
+                scopeId = "proj_alpha",
+                authorId = "emp_ceo",
+                content = "Decided to target Q4 enterprise expansion in Riyadh with 18% margin.",
+                createdAt = 5000L
+            )
+        )
+        db1.hermesDao().upsertSkill(
+            com.example.data.room.entity.SkillEntity(
+                id = "skill_1",
+                name = "enterprise-pricing",
+                description = "Enterprise pricing checklist",
+                category = "finance",
+                markdownBody = "# Pricing\n1. Check margin >= 18%",
+                tagsJson = "[\"pricing\"]",
+                enabled = true,
+                usageCount = 1,
+                successCount = 1,
+                originTaskId = "t_init",
+                updatedAt = 5000L
+            )
+        )
+        db1.close()
+
+        val db2 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3, AppDatabaseMigrations.MIGRATION_3_4)
+            .allowMainThreadQueries()
+            .build()
+
+        val ftsHits = db2.hermesDao().searchSessionMessagesFts("Riyadh", 10)
+        assertEquals(1, ftsHits.size)
+        assertEquals("msg_fts_1", ftsHits.first().id)
+
+        val skill = db2.hermesDao().getSkillByName("enterprise-pricing")
+        assertNotNull(skill)
+        assertEquals("finance", skill!!.category)
         db2.close()
         dbFile.delete()
     }

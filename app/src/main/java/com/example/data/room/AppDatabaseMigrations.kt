@@ -48,4 +48,133 @@ object AppDatabaseMigrations {
             )
         }
     }
+
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `skills` (
+                    `id` TEXT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `description` TEXT NOT NULL,
+                    `category` TEXT NOT NULL,
+                    `tagsJson` TEXT NOT NULL,
+                    `version` TEXT NOT NULL,
+                    `markdownBody` TEXT NOT NULL,
+                    `originTaskId` TEXT,
+                    `usageCount` INTEGER NOT NULL,
+                    `successCount` INTEGER NOT NULL,
+                    `enabled` INTEGER NOT NULL,
+                    `trusted` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_skills_name` ON `skills` (`name`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_skills_category` ON `skills` (`category`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_skills_enabled` ON `skills` (`enabled`)")
+
+            db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `session_messages_fts` USING FTS4(`content` TEXT NOT NULL, content=`messages`)")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_session_messages_fts_BEFORE_UPDATE BEFORE UPDATE ON `messages` BEGIN DELETE FROM `session_messages_fts` WHERE `docid`=OLD.`rowid`; END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_session_messages_fts_BEFORE_DELETE BEFORE DELETE ON `messages` BEGIN DELETE FROM `session_messages_fts` WHERE `docid`=OLD.`rowid`; END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_session_messages_fts_AFTER_UPDATE AFTER UPDATE ON `messages` BEGIN INSERT INTO `session_messages_fts`(`docid`, `content`) VALUES (NEW.`rowid`, NEW.`content`); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_session_messages_fts_AFTER_INSERT AFTER INSERT ON `messages` BEGIN INSERT INTO `session_messages_fts`(`docid`, `content`) VALUES (NEW.`rowid`, NEW.`content`); END")
+            db.execSQL("INSERT INTO `session_messages_fts`(`session_messages_fts`) VALUES('rebuild')")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `automations` (
+                    `id` TEXT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `prompt` TEXT NOT NULL,
+                    `scheduleKind` TEXT NOT NULL,
+                    `intervalHours` INTEGER NOT NULL,
+                    `deliveryTarget` TEXT NOT NULL,
+                    `targetEmployeeId` TEXT,
+                    `modelPin` TEXT,
+                    `budgetCapUsd` REAL NOT NULL,
+                    `enabled` INTEGER NOT NULL,
+                    `lastRunAt` INTEGER,
+                    `nextRunAt` INTEGER NOT NULL,
+                    `lastStatus` TEXT NOT NULL,
+                    `lastResultPreview` TEXT,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_automations_enabled_nextRunAt` ON `automations` (`enabled`, `nextRunAt`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `automation_runs` (
+                    `id` TEXT NOT NULL,
+                    `automationId` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `summary` TEXT NOT NULL,
+                    `deliveryStatus` TEXT NOT NULL,
+                    `costUsd` REAL NOT NULL,
+                    `startedAt` INTEGER NOT NULL,
+                    `finishedAt` INTEGER,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_automation_runs_automationId_startedAt` ON `automation_runs` (`automationId`, `startedAt`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `mcp_servers` (
+                    `id` TEXT NOT NULL,
+                    `name` TEXT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `transport` TEXT NOT NULL,
+                    `authKeyAlias` TEXT,
+                    `enabled` INTEGER NOT NULL,
+                    `discoveredToolsJson` TEXT NOT NULL,
+                    `lastStatus` TEXT NOT NULL,
+                    `lastCheckedAt` INTEGER,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_mcp_servers_enabled` ON `mcp_servers` (`enabled`)")
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `mounted_folders` (
+                    `id` TEXT NOT NULL,
+                    `label` TEXT NOT NULL,
+                    `treeUri` TEXT NOT NULL,
+                    `readOnly` INTEGER NOT NULL,
+                    `addedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `operation_events` (
+                    `id` TEXT NOT NULL,
+                    `category` TEXT NOT NULL,
+                    `projectId` TEXT,
+                    `taskId` TEXT,
+                    `employeeId` TEXT,
+                    `title` TEXT NOT NULL,
+                    `detail` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `durationMs` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_operation_events_createdAt` ON `operation_events` (`createdAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_operation_events_category` ON `operation_events` (`category`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_operation_events_projectId` ON `operation_events` (`projectId`)")
+        }
+    }
 }

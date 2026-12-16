@@ -117,7 +117,23 @@ fun SettingsScreen(
     onExportZip: (Context, Uri, String?) -> Unit = { _, _, _ -> },
     onImportZip: (Context, Uri, String?) -> Unit = { _, _, _ -> },
     onShowSettingsMessage: (String) -> Unit = {},
-    onOpenRouting: () -> Unit = {}
+    onOpenRouting: () -> Unit = {},
+    termuxSetupCommands: String = "",
+    onToggleHermesSetting: (String, Boolean) -> Unit = { _, _ -> },
+    onOpenOperations: () -> Unit = {},
+    onOpenSkills: () -> Unit = {},
+    onOpenAutomations: () -> Unit = {},
+    onMountPhoneFolder: (Uri, String?, Boolean) -> Unit = { _, _, _ -> },
+    onUnmountPhoneFolder: (String) -> Unit = {},
+    onSaveMcpServer: (String, String, String, String?) -> Unit = { _, _, _, _ -> },
+    onSyncMcpServer: (String) -> Unit = {},
+    onToggleMcpServer: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteMcpServer: (String) -> Unit = {},
+    onSaveTermuxSettings: (String, String, String, String?, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onTestTermuxBridge: () -> Unit = {},
+    onSaveTelegramSettings: (Boolean, String, String?) -> Unit = { _, _, _ -> },
+    onTestTelegram: () -> Unit = {},
+    onPollTelegram: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(events) {
@@ -314,6 +330,28 @@ fun SettingsScreen(
                         onOpenAuditDashboard = onOpenAuditDashboard,
                         onExportZip = onExportZip,
                         onImportZip = onImportZip,
+                        onShowMessage = onShowSettingsMessage
+                    )
+
+                    HermesSettingsSection(
+                        strings = strings,
+                        hermesState = dashboardState.hermesState,
+                        termuxSetupCommands = termuxSetupCommands,
+                        onToggleSetting = onToggleHermesSetting,
+                        onOpenOperations = onOpenOperations,
+                        onOpenSkills = onOpenSkills,
+                        onOpenAutomations = onOpenAutomations,
+                        onMountFolder = onMountPhoneFolder,
+                        onUnmountFolder = onUnmountPhoneFolder,
+                        onSaveMcpServer = onSaveMcpServer,
+                        onSyncMcpServer = onSyncMcpServer,
+                        onToggleMcpServer = onToggleMcpServer,
+                        onDeleteMcpServer = onDeleteMcpServer,
+                        onSaveTermuxSettings = onSaveTermuxSettings,
+                        onTestTermuxBridge = onTestTermuxBridge,
+                        onSaveTelegramSettings = onSaveTelegramSettings,
+                        onTestTelegram = onTestTelegram,
+                        onPollTelegram = onPollTelegram,
                         onShowMessage = onShowSettingsMessage
                     )
 

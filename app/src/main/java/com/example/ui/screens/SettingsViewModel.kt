@@ -34,12 +34,43 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+import com.example.data.bridge.TelegramGatewayClient
+import com.example.data.bridge.TermuxBridgeClient
+import com.example.data.mcp.McpToolRegistryAdapter
+import com.example.data.room.entity.McpServerEntity
+import com.example.data.room.entity.MountedFolderEntity
+import com.example.data.tools.DeviceFileTools
+import com.example.data.tools.RoleScopedToolExecutor
+import com.example.domain.engine.HermesMemoryEngine
+import com.example.domain.engine.SkillManager
+
 data class ToolsSettingsState(
     val searchKind: SearchProviderKind = SearchProviderKind.TAVILY,
     val searchKeyMask: String? = null,
     val allowPrivateUrls: Boolean = false,
     val knowledgeDocs: List<KnowledgeDocEntity> = emptyList(),
     val kbSearchResults: List<KnowledgeSearchHit> = emptyList()
+)
+
+data class HermesSettingsState(
+    val hermesBrainEnabled: Boolean = true,
+    val skillsEnabled: Boolean = true,
+    val autoSkillCreate: Boolean = true,
+    val memoryNudgeEnabled: Boolean = true,
+    val mcpEnabled: Boolean = true,
+    val mountedFolders: List<MountedFolderEntity> = emptyList(),
+    val requireDeviceWriteApproval: Boolean = false,
+    val mcpServers: List<McpServerEntity> = emptyList(),
+    val termuxEnabled: Boolean = false,
+    val termuxRequireApproval: Boolean = true,
+    val termuxMode: String = "TERMUX_INTENT",
+    val termuxInstalled: Boolean = false,
+    val bridgeUrl: String = TermuxBridgeClient.DEFAULT_BRIDGE_URL,
+    val termuxAllowlist: String = TermuxBridgeClient.DEFAULT_ALLOWLIST,
+    val bridgeTokenMask: String? = null,
+    val telegramEnabled: Boolean = false,
+    val telegramAllowedChats: String = "",
+    val telegramTokenMask: String? = null
 )
 
 data class ProviderDashboardState(
@@ -49,7 +80,8 @@ data class ProviderDashboardState(
     val totalSpendUsd: Double = 0.0,
     val isBusy: Boolean = false,
     val toolsState: ToolsSettingsState = ToolsSettingsState(),
-    val limitsConfig: CompanyLimitsConfig = CompanyLimitsConfig()
+    val limitsConfig: CompanyLimitsConfig = CompanyLimitsConfig(),
+    val hermesState: HermesSettingsState = HermesSettingsState()
 )
 
 class SettingsViewModel(
@@ -59,13 +91,20 @@ class SettingsViewModel(
     private val knowledgeBaseManager: KnowledgeBaseManager? = null,
     private val fileReaders: FileReaders? = null,
     private val portabilityManager: CompanyPortabilityManager? = null,
-    private val backgroundExecutionController: BackgroundExecutionController? = null
+    private val backgroundExecutionController: BackgroundExecutionController? = null,
+    private val deviceFileTools: DeviceFileTools? = null,
+    private val mcpAdapter: McpToolRegistryAdapter? = null,
+    private val termuxBridgeClient: TermuxBridgeClient? = null,
+    private val telegramGatewayClient: TelegramGatewayClient? = null
 ) : ViewModel() {
 
     private val busyFlag = MutableStateFlow(false)
     private val searchMaskFlow = MutableStateFlow<String?>(null)
+    private val bridgeMaskFlow = MutableStateFlow<String?>(null)
+    private val telegramMaskFlow = MutableStateFlow<String?>(null)
     private val kbResultsFlow = MutableStateFlow<List<KnowledgeSearchHit>>(emptyList())
     private val limitsFlow = MutableStateFlow(CompanyLimitsConfig())
+    private val hermesConfigSnapshotFlow = MutableStateFlow(HermesSettingsState())
     private val _events = MutableSharedFlow<String>()
     val events = _events.asSharedFlow()
 
@@ -73,8 +112,11 @@ class SettingsViewModel(
         viewModelScope.launch {
             if (keyVault != null) {
                 searchMaskFlow.value = keyVault.getMaskedPreview(WebSearchTool.SEARCH_KEY_ALIAS)
+                bridgeMaskFlow.value = keyVault.getMaskedPreview(TermuxBridgeClient.ALIAS_BRIDGE_TOKEN)
+                telegramMaskFlow.value = keyVault.getMaskedPreview(TelegramGatewayClient.ALIAS_TELEGRAM_TOKEN)
             }
             refreshLimits()
+            refreshHermesSettings()
         }
     }
 
@@ -82,6 +124,45 @@ class SettingsViewModel(
         val dao = database?.storageDao() ?: return
         limitsFlow.value = CompanyLimitsConfig.load(dao)
     }
+
+    private suspend fun refreshHermesSettings() {
+        val dao = database?.storageDao() ?: return
+        hermesConfigSnapshotFlow.value = HermesSettingsState(
+            hermesBrainEnabled = dao.getSetting(RoleScopedToolExecutor.KEY_HERMES_BRAIN_ENABLED) != "false",
+            skillsEnabled = dao.getSetting(SkillManager.KEY_SKILLS_ENABLED) != "false",
+            autoSkillCreate = dao.getSetting(SkillManager.KEY_AUTO_SKILL_CREATE) != "false",
+            memoryNudgeEnabled = dao.getSetting(HermesMemoryEngine.KEY_MEMORY_NUDGE_ENABLED) != "false",
+            mcpEnabled = dao.getSetting(McpToolRegistryAdapter.KEY_MCP_ENABLED) != "false",
+            requireDeviceWriteApproval = dao.getSetting(RoleScopedToolExecutor.KEY_REQUIRE_DEVICE_WRITE_APPROVAL) == "true",
+            termuxEnabled = dao.getSetting(RoleScopedToolExecutor.KEY_TERMUX_ENABLED) == "true",
+            termuxRequireApproval = dao.getSetting(TermuxBridgeClient.KEY_TERMUX_REQUIRE_APPROVAL) != "false",
+            termuxMode = dao.getSetting(TermuxBridgeClient.KEY_TERMUX_MODE)?.ifBlank { null } ?: "TERMUX_INTENT",
+            termuxInstalled = termuxBridgeClient?.isTermuxInstalled() == true,
+            bridgeUrl = dao.getSetting(TermuxBridgeClient.KEY_BRIDGE_URL)?.ifBlank { null } ?: TermuxBridgeClient.DEFAULT_BRIDGE_URL,
+            termuxAllowlist = dao.getSetting(TermuxBridgeClient.KEY_TERMUX_ALLOWLIST)?.ifBlank { null } ?: TermuxBridgeClient.DEFAULT_ALLOWLIST,
+            telegramEnabled = dao.getSetting(TelegramGatewayClient.KEY_TELEGRAM_ENABLED) == "true",
+            telegramAllowedChats = dao.getSetting(TelegramGatewayClient.KEY_TELEGRAM_ALLOWED_CHATS).orEmpty()
+        )
+    }
+
+    private val hermesStateFlow: StateFlow<HermesSettingsState> = combine(
+        hermesConfigSnapshotFlow,
+        database?.hermesDao()?.observeMountedFolders() ?: flowOf(emptyList()),
+        database?.hermesDao()?.observeMcpServers() ?: flowOf(emptyList()),
+        bridgeMaskFlow,
+        telegramMaskFlow
+    ) { cfg, folders, servers, bridgeMask, tgMask ->
+        cfg.copy(
+            mountedFolders = folders,
+            mcpServers = servers,
+            bridgeTokenMask = bridgeMask,
+            telegramTokenMask = tgMask
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = HermesSettingsState()
+    )
 
     private val toolsStateFlow: StateFlow<ToolsSettingsState> = combine(
         database?.storageDao()?.observeSetting(WebSearchTool.KEY_SEARCH_PROVIDER) ?: flowOf(null),
@@ -110,7 +191,8 @@ class SettingsViewModel(
         providerRepository.observeTotalSpendUsd(),
         busyFlag,
         toolsStateFlow,
-        limitsFlow
+        limitsFlow,
+        hermesStateFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val providers = values[0] as List<ProviderWithDetails>
@@ -120,6 +202,7 @@ class SettingsViewModel(
         val busy = values[4] as Boolean
         val tools = values[5] as ToolsSettingsState
         val limits = values[6] as CompanyLimitsConfig
+        val hermes = values[7] as HermesSettingsState
         ProviderDashboardState(
             providers = providers,
             defaultModel = defaultModel,
@@ -127,7 +210,8 @@ class SettingsViewModel(
             totalSpendUsd = spend,
             isBusy = busy,
             toolsState = tools,
-            limitsConfig = limits
+            limitsConfig = limits,
+            hermesState = hermes
         )
     }.stateIn(
         scope = viewModelScope,
@@ -372,6 +456,161 @@ class SettingsViewModel(
                 _events.emit("Imported ${summary.projectsRestored} projects & ${summary.workspaceFilesRestored} files. $keyMsg")
             }.onFailure { ex ->
                 _events.emit(ex.message ?: "Import failed")
+            }
+        }
+    }
+
+    fun setHermesBooleanSetting(key: String, enabled: Boolean) {
+        viewModelScope.launch {
+            database?.storageDao()?.putSetting(SettingEntity(key, enabled.toString()))
+            refreshHermesSettings()
+        }
+    }
+
+    fun mountPhoneFolder(uri: Uri, label: String? = null, readOnly: Boolean = false) {
+        viewModelScope.launch {
+            val dft = deviceFileTools ?: return@launch
+            runCatching {
+                dft.mountFolder(uri, label, readOnly)
+            }.onSuccess { mounted ->
+                _events.emit("Mounted folder '${mounted.label}' (${if (mounted.readOnly) "Read-Only" else "Read/Write"}). Employees can now use device.* tools.")
+            }.onFailure { ex ->
+                _events.emit(ex.message ?: "Failed to mount phone folder")
+            }
+        }
+    }
+
+    fun unmountPhoneFolder(folderId: String) {
+        viewModelScope.launch {
+            database?.hermesDao()?.deleteMountedFolder(folderId)
+            _events.emit("Unmounted phone folder.")
+        }
+    }
+
+    fun saveMcpServer(name: String, url: String, transport: String, bearerToken: String?) {
+        viewModelScope.launch {
+            val adapter = mcpAdapter ?: return@launch
+            busyFlag.value = true
+            val res = adapter.saveServer(name = name, url = url, transport = transport, bearerToken = bearerToken)
+            res.onSuccess { server ->
+                val syncRes = adapter.discoverAndSyncTools(server.id)
+                syncRes.onSuccess { tools ->
+                    _events.emit("Connected MCP '${server.name}' (${tools.size} tool(s) registered).")
+                }.onFailure { err ->
+                    _events.emit("Saved MCP '${server.name}', sync warning: ${err.message}")
+                }
+            }.onFailure { err ->
+                _events.emit(err.message ?: "Failed to save MCP server")
+            }
+            busyFlag.value = false
+        }
+    }
+
+    fun syncMcpServer(serverId: String) {
+        viewModelScope.launch {
+            val adapter = mcpAdapter ?: return@launch
+            busyFlag.value = true
+            val res = adapter.discoverAndSyncTools(serverId)
+            busyFlag.value = false
+            res.onSuccess { tools ->
+                _events.emit("Synced ${tools.size} MCP tool(s).")
+            }.onFailure { err ->
+                _events.emit("MCP sync failed: ${err.message}")
+            }
+        }
+    }
+
+    fun toggleMcpServer(serverId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            mcpAdapter?.toggleServer(serverId, enabled)
+        }
+    }
+
+    fun deleteMcpServer(serverId: String) {
+        viewModelScope.launch {
+            mcpAdapter?.deleteServer(serverId)
+            _events.emit("Deleted MCP server.")
+        }
+    }
+
+    fun saveTermuxBridgeSettings(
+        mode: String,
+        bridgeUrl: String,
+        allowlist: String,
+        bridgeToken: String?,
+        requireApproval: Boolean
+    ) {
+        viewModelScope.launch {
+            val dao = database?.storageDao() ?: return@launch
+            dao.putSetting(SettingEntity(TermuxBridgeClient.KEY_TERMUX_MODE, mode))
+            dao.putSetting(
+                SettingEntity(
+                    TermuxBridgeClient.KEY_BRIDGE_URL,
+                    bridgeUrl.trim().ifBlank { TermuxBridgeClient.DEFAULT_BRIDGE_URL }
+                )
+            )
+            dao.putSetting(
+                SettingEntity(
+                    TermuxBridgeClient.KEY_TERMUX_ALLOWLIST,
+                    allowlist.trim().ifBlank { TermuxBridgeClient.DEFAULT_ALLOWLIST }
+                )
+            )
+            dao.putSetting(SettingEntity(TermuxBridgeClient.KEY_TERMUX_REQUIRE_APPROVAL, requireApproval.toString()))
+            if (!bridgeToken.isNullOrBlank() && keyVault != null) {
+                keyVault.saveKey(TermuxBridgeClient.ALIAS_BRIDGE_TOKEN, bridgeToken.trim())
+                bridgeMaskFlow.value = keyVault.getMaskedPreview(TermuxBridgeClient.ALIAS_BRIDGE_TOKEN)
+            }
+            refreshHermesSettings()
+            _events.emit("Saved Termux & Bridge settings.")
+        }
+    }
+
+    fun buildTermuxSetupText(): String = termuxBridgeClient?.buildTermuxSetupCommands().orEmpty()
+
+    fun testTermuxOrBridge() {
+        viewModelScope.launch {
+            val client = termuxBridgeClient ?: return@launch
+            busyFlag.value = true
+            val res = client.testBridgeConnection()
+            busyFlag.value = false
+            _events.emit(res.getOrElse { it.message ?: "Bridge test failed" })
+        }
+    }
+
+    fun saveTelegramSettings(enabled: Boolean, allowedChats: String, botToken: String?) {
+        viewModelScope.launch {
+            val dao = database?.storageDao() ?: return@launch
+            dao.putSetting(SettingEntity(TelegramGatewayClient.KEY_TELEGRAM_ENABLED, enabled.toString()))
+            dao.putSetting(SettingEntity(TelegramGatewayClient.KEY_TELEGRAM_ALLOWED_CHATS, allowedChats.trim()))
+            if (!botToken.isNullOrBlank() && keyVault != null) {
+                keyVault.saveKey(TelegramGatewayClient.ALIAS_TELEGRAM_TOKEN, botToken.trim())
+                telegramMaskFlow.value = keyVault.getMaskedPreview(TelegramGatewayClient.ALIAS_TELEGRAM_TOKEN)
+            }
+            refreshHermesSettings()
+            _events.emit("Saved Telegram bridge settings.")
+        }
+    }
+
+    fun testTelegramBot() {
+        viewModelScope.launch {
+            val tg = telegramGatewayClient ?: return@launch
+            busyFlag.value = true
+            val res = tg.testConnection()
+            busyFlag.value = false
+            _events.emit(res.getOrElse { it.message ?: "Telegram connection failed" })
+        }
+    }
+
+    fun pollTelegramOnce() {
+        viewModelScope.launch {
+            val tg = telegramGatewayClient ?: return@launch
+            busyFlag.value = true
+            val res = tg.pollAllowlistedMessages()
+            busyFlag.value = false
+            res.onSuccess { msgs ->
+                _events.emit("Polled Telegram: ${msgs.size} paired message(s).")
+            }.onFailure { err ->
+                _events.emit("Telegram poll failed: ${err.message}")
             }
         }
     }

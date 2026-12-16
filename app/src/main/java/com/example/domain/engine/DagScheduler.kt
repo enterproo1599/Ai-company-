@@ -26,12 +26,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -44,6 +48,21 @@ data class SchedulerRunSummary(
     val doneCount: Int,
     val blockedCount: Int,
     val pendingBacklogCount: Int
+)
+
+data class DelegatedSubtaskSpec(
+    val title: String,
+    val goal: String,
+    val employeeId: String? = null
+)
+
+data class DelegatedSubtaskResult(
+    val taskId: String,
+    val title: String,
+    val ownerId: String,
+    val success: Boolean,
+    val summary: String,
+    val rawOutput: String
 )
 
 /**
@@ -86,6 +105,109 @@ class DagScheduler(
     suspend fun cancelProjectExecutionJob(projectId: String) {
         jobMutex.withLock {
             projectJobs.remove(projectId)?.cancel()
+        }
+    }
+
+    /**
+     * Ported from NousResearch/hermes-agent tools/delegate_task_tool.py (e84079c395):
+     * Executes isolated parallel subagent tasks on DagScheduler's concurrency pool and persists them as `_sub_` child tasks.
+     */
+    suspend fun runDelegatedWave(
+        projectId: String,
+        parentTaskId: String,
+        requesterId: String,
+        specs: List<DelegatedSubtaskSpec>
+    ): List<DelegatedSubtaskResult> {
+        val project = database.projectDao().getProject(projectId)
+            ?: throw IllegalArgumentException("Project '$projectId' not found")
+        if (specs.isEmpty()) return emptyList()
+
+        val depth = parentTaskId.split("_sub_").size - 1
+        require(depth < 2) { "Subagent delegation depth limit reached (max depth 2)." }
+
+        val maxConcurrent = database.storageDao().getSetting(KEY_CONCURRENT_TASKS)
+            ?.toIntOrNull()?.coerceIn(1, 12) ?: DEFAULT_CONCURRENT_TASKS
+        val semaphore = Semaphore(maxConcurrent)
+        val now = System.currentTimeMillis()
+        val batch = specs.take(6)
+
+        val childTasks = batch.mapIndexed { idx, spec ->
+            val ownerId = spec.employeeId?.takeIf { it.isNotBlank() } ?: requesterId
+            val childId = "${parentTaskId}_sub_${idx + 1}_${UUID.randomUUID().toString().take(4)}"
+            val task = TaskEntity(
+                id = childId,
+                projectId = projectId,
+                title = spec.title.trim().take(120),
+                description = spec.goal.trim(),
+                ownerId = ownerId,
+                reviewerId = "emp_cqo",
+                riskLevel = RiskLevel.LOW,
+                acceptanceCriteria = "Produce concrete verified output for delegated subtask: ${spec.title.trim()}",
+                status = TaskStatus.InProgress,
+                createdAt = now + idx,
+                updatedAt = now + idx
+            )
+            database.projectDao().upsertTask(task)
+            task
+        }
+
+        return coroutineScope {
+            childTasks.map { childTask ->
+                async(ioDispatcher) {
+                    semaphore.withPermit {
+                        when (val outcome = agentTurnLoop.executeTask(project, childTask)) {
+                            is TurnOutcome.Success -> {
+                                val parsed = runCatching {
+                                    json.decodeFromString<TaskResultPayload>(outcome.resultJson)
+                                }.getOrNull()
+                                database.projectDao().upsertTask(
+                                    childTask.copy(
+                                        status = TaskStatus.Done,
+                                        resultJson = outcome.resultJson,
+                                        toolTraceJson = outcome.toolTraceJson,
+                                        updatedAt = System.currentTimeMillis()
+                                    )
+                                )
+                                DelegatedSubtaskResult(
+                                    taskId = childTask.id,
+                                    title = childTask.title,
+                                    ownerId = childTask.ownerId ?: requesterId,
+                                    success = true,
+                                    summary = parsed?.summary ?: "Completed",
+                                    rawOutput = parsed?.rawOutput ?: outcome.resultJson
+                                )
+                            }
+                            is TurnOutcome.Failed -> {
+                                database.projectDao().upsertTask(
+                                    childTask.copy(
+                                        status = TaskStatus.Blocked,
+                                        blockedReason = outcome.reason,
+                                        updatedAt = System.currentTimeMillis()
+                                    )
+                                )
+                                DelegatedSubtaskResult(
+                                    taskId = childTask.id,
+                                    title = childTask.title,
+                                    ownerId = childTask.ownerId ?: requesterId,
+                                    success = false,
+                                    summary = "Failed: ${outcome.reason}",
+                                    rawOutput = outcome.reason
+                                )
+                            }
+                            is TurnOutcome.Paused -> {
+                                DelegatedSubtaskResult(
+                                    taskId = childTask.id,
+                                    title = childTask.title,
+                                    ownerId = childTask.ownerId ?: requesterId,
+                                    success = false,
+                                    summary = "Paused: ${outcome.reason}",
+                                    rawOutput = outcome.reason
+                                )
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
         }
     }
 

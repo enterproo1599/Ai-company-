@@ -136,6 +136,116 @@ object ProviderPresets {
             adapterReady = true
         ),
         ProviderPreset(
+            id = "nous",
+            displayName = "Nous Portal",
+            displayNameAr = "بوابة نوس (Nous Portal)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://inference-api.nousresearch.com/v1",
+            requiresApiKey = true,
+            defaultModelId = "Hermes-3-Llama-3.1-70B",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "xai",
+            displayName = "xAI Grok",
+            displayNameAr = "إكس إيه آي (Grok)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.x.ai/v1",
+            requiresApiKey = true,
+            defaultModelId = "grok-3-mini",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "fireworks",
+            displayName = "Fireworks AI",
+            displayNameAr = "فايرووركس (Fireworks AI)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.fireworks.ai/inference/v1",
+            requiresApiKey = true,
+            defaultModelId = "accounts/fireworks/models/llama-v3p3-70b-instruct",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "deepinfra",
+            displayName = "DeepInfra",
+            displayNameAr = "ديب إنفرا (DeepInfra)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.deepinfra.com/v1/openai",
+            requiresApiKey = true,
+            defaultModelId = "meta-llama/Llama-3.3-70B-Instruct",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "novita",
+            displayName = "Novita AI",
+            displayNameAr = "نوفيتا (Novita AI)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.novita.ai/v3/openai",
+            requiresApiKey = true,
+            defaultModelId = "meta-llama/llama-3.3-70b-instruct",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "huggingface",
+            displayName = "Hugging Face Router",
+            displayNameAr = "هاجينج فيس (Hugging Face)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://router.huggingface.co/v1",
+            requiresApiKey = true,
+            defaultModelId = "Qwen/Qwen2.5-72B-Instruct",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "minimax",
+            displayName = "MiniMax",
+            displayNameAr = "ميني ماكس (MiniMax)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.minimax.io/v1",
+            requiresApiKey = true,
+            defaultModelId = "MiniMax-M1",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "kimi",
+            displayName = "Kimi / Moonshot",
+            displayNameAr = "كيمي (Moonshot Kimi)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.moonshot.ai/v1",
+            requiresApiKey = true,
+            defaultModelId = "moonshot-v1-8k",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "zai",
+            displayName = "Z.AI (GLM)",
+            displayNameAr = "زد إيه آي (GLM)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.z.ai/api/paas/v4",
+            requiresApiKey = true,
+            defaultModelId = "glm-4.5",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "ai_gateway",
+            displayName = "Vercel AI Gateway",
+            displayNameAr = "بوابة فيرسل (AI Gateway)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://ai-gateway.vercel.sh/v1",
+            requiresApiKey = true,
+            defaultModelId = "openai/gpt-4o-mini",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "hermes_termux_api",
+            displayName = "Hermes Termux / Local Bridge",
+            displayNameAr = "خادم هرمز المحلي (Termux)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "http://127.0.0.1:8642/v1",
+            requiresApiKey = false,
+            defaultModelId = "hermes-agent",
+            adapterReady = true
+        ),
+        ProviderPreset(
             id = "video_endpoint",
             displayName = "Video Endpoint",
             displayNameAr = "مزود إنتاج الفيديو",

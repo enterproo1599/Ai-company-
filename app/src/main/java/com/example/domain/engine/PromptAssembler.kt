@@ -2,6 +2,7 @@ package com.example.domain.engine
 
 import com.example.data.room.entity.EmployeeEntity
 import com.example.data.room.entity.EmployeeMemoryEntity
+import com.example.data.room.entity.SkillEntity
 import com.example.domain.models.ChatMessage
 import com.example.domain.models.MessageRole
 import com.example.domain.models.Part
@@ -69,7 +70,9 @@ data class PromptAssemblyRequest(
     val replyLanguageHint: String? = null,
     val contextWindowTokens: Int = 128_000,
     val historyMessages: List<ChatMessage> = emptyList(),
-    val budgets: PromptSectionBudgets = PromptSectionBudgets()
+    val budgets: PromptSectionBudgets = PromptSectionBudgets(),
+    val relevantSkills: List<SkillEntity> = emptyList(),
+    val hermesMemorySnapshot: HermesMemorySnapshot? = null
 )
 
 data class AssembledPrompt(
@@ -123,7 +126,15 @@ Structure your final deliverable with these exact headings:
             body = buildString {
                 appendLine(request.employee.rolePrompt.trim())
                 if (!request.replyLanguageHint.isNullOrBlank()) {
-                    append("Reply language required for this turn: ${request.replyLanguageHint}")
+                    appendLine("Reply language required for this turn: ${request.replyLanguageHint}")
+                }
+                if (request.relevantSkills.isNotEmpty()) {
+                    appendLine()
+                    appendLine("### Active Hermes Playbooks (SKILL.md)")
+                    request.relevantSkills.take(2).forEach { skill ->
+                        appendLine("- **${skill.name}** (${skill.category}): ${skill.description}")
+                        appendLine(skill.markdownBody.take(700))
+                    }
                 }
             }.trim()
         )
@@ -134,7 +145,11 @@ Structure your final deliverable with these exact headings:
 
         // Budget-capped compactable sections
         val topMemories = request.relevantMemories.take(5)
-        var memoryItems = topMemories.map { "[${it.kind}] ${it.content.trim()}" }
+        val hermesItems = buildList {
+            request.hermesMemorySnapshot?.memoryEntries?.take(8)?.forEach { add("[MEMORY] $it") }
+            request.hermesMemorySnapshot?.userProfileEntries?.take(6)?.forEach { add("[USER_PROFILE] $it") }
+        }
+        val memoryItems = topMemories.map { "[${it.kind}] ${it.content.trim()}" } + hermesItems
         var memoryBody = trimListToTokenBudget(memoryItems, budgets.memoryMaxTokens)
         if (memoryItems.size > memoryBody.size) compactedSections.add("memories_budget")
 

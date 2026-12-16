@@ -62,13 +62,19 @@ val databaseModule = module {
             androidContext(),
             AppDatabase::class.java,
             "ai_company.db"
-        ).addMigrations(AppDatabaseMigrations.MIGRATION_1_2, AppDatabaseMigrations.MIGRATION_2_3).build()
+        ).addMigrations(
+            AppDatabaseMigrations.MIGRATION_1_2,
+            AppDatabaseMigrations.MIGRATION_2_3,
+            AppDatabaseMigrations.MIGRATION_3_4
+        ).build()
     }
     single { get<AppDatabase>().providerDao() }
     single { get<AppDatabase>().organizationDao() }
     single { get<AppDatabase>().projectDao() }
     single { get<AppDatabase>().collaborationDao() }
     single { get<AppDatabase>().storageDao() }
+    single { get<AppDatabase>().learningDao() }
+    single { get<AppDatabase>().hermesDao() }
 }
 
 val securityModule = module {
@@ -131,6 +137,15 @@ val domainModule = module {
             videoProvider = get()
         )
     }
+    single { com.example.domain.engine.OperationEventRecorder(get()) }
+    single { com.example.domain.engine.ContinuousLearningEngine(get()) }
+    single { com.example.domain.engine.SkillManager(get(), get()) }
+    single { com.example.domain.engine.HermesMemoryEngine(get(), get(), get()) }
+    single { com.example.data.mcp.McpHttpClient(get()) }
+    single { com.example.data.mcp.McpToolRegistryAdapter(get(), get(), get(), get()) }
+    single { com.example.data.bridge.TermuxBridgeClient(androidContext(), get(), get(), get(), get()) }
+    single { com.example.data.bridge.TelegramGatewayClient(get(), get(), get(), get()) }
+    single { com.example.data.tools.DeviceFileTools(androidContext(), get()) }
     single {
         RoleScopedToolExecutor(
             context = androidContext(),
@@ -140,8 +155,15 @@ val domainModule = module {
             fileReaders = get(),
             webSearchTool = get(),
             webReaderTool = get(),
-            richFileHook = get()
-        )
+            richFileHook = get(),
+            deviceFileTools = get(),
+            operationRecorder = get()
+        ).apply {
+            registerExtension(get<com.example.domain.engine.SkillManager>())
+            registerExtension(get<com.example.domain.engine.HermesMemoryEngine>())
+            registerExtension(get<com.example.data.mcp.McpToolRegistryAdapter>())
+            registerExtension(get<com.example.data.bridge.TermuxBridgeClient>())
+        }
     }
     single<AgentToolExecutor> { get<RoleScopedToolExecutor>() }
     single { com.example.service.NotificationHelper(androidContext()) }
@@ -149,8 +171,34 @@ val domainModule = module {
     single { RiskBasedReviewEngine(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single<TaskReviewHook> { get<RiskBasedReviewEngine>() }
     single { EscalationManager(get(), get()) }
-    single { AgentTurnLoop(get(), get(), get(), get(), get(), get()) }
+    single {
+        AgentTurnLoop(
+            database = get(),
+            organizationRepository = get(),
+            providerRepository = get(),
+            modelResolver = get(),
+            fallbackExecutor = get(),
+            toolExecutor = get(),
+            skillManager = get(),
+            hermesMemoryEngine = get(),
+            operationRecorder = get()
+        )
+    }
     single { DagScheduler(get(), get(), get(), get(), providerRouter = get()) }
+    single { com.example.domain.engine.DelegationToolExtension({ get<DagScheduler>() }, get(), get()) }
+    single {
+        com.example.service.AutomationScheduler(
+            context = androidContext(),
+            database = get(),
+            organizationRepository = get(),
+            agentTurnLoop = get(),
+            workspaceManager = get(),
+            notificationHelper = get(),
+            operationRecorder = get(),
+            telegramGatewayClient = get(),
+            termuxBridgeClient = get()
+        )
+    }
     single { com.example.service.BackgroundExecutionController(androidContext(), get(), get(), get()) }
     single { com.example.domain.usecases.CompanyPortabilityManager(get(), get(), get()) }
     single { CeoIntakeAgent(get(), get(), get(), get()) }
@@ -162,7 +210,7 @@ val domainModule = module {
 
 val viewModelModule = module {
     viewModel { MainViewModel(get()) }
-    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { PlaygroundViewModel(get(), get(), get()) }
     viewModel { CompanyViewModel(get(), get(), get()) }
     viewModel { EmployeeDmViewModel(get(), get(), get(), get(), get(), get()) }
@@ -172,6 +220,9 @@ val viewModelModule = module {
     viewModel { com.example.ui.screens.FilesViewModel(get(), get(), get()) }
     viewModel { com.example.ui.screens.AuditLogViewModel(get()) }
     viewModel { com.example.ui.screens.RoutingViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { com.example.ui.screens.OperationsViewModel(get(), get(), get(), get(), get()) }
+    viewModel { com.example.ui.screens.SkillsViewModel(get()) }
+    viewModel { com.example.ui.screens.AutomationsViewModel(get(), get()) }
 }
 
 val appModules = listOf(

@@ -283,6 +283,71 @@ interface AppStrings {
     val requireFinalSignOffLabel: String
     val reviewPassAvgLabel: String
     val reviewPassMinLabel: String
+    // Phase H7 — Hermes Brain, Live Operations, Skills, Automations, MCP, SAF, Termux & Telegram
+    val tabOperations: String
+    val operationsTitle: String
+    val operationsSubtitle: String
+    val operationsEmptyTitle: String
+    val operationsEmptySubtitle: String
+    val operationsRunningNowLabel: String
+    val operationsPendingApprovalsTitle: String
+    val operationsClearBtn: String
+    val operationsSearchHint: String
+    val operationsMemorySummaryTitle: String
+    val skillsTitle: String
+    val skillsSubtitle: String
+    val skillsEmptyTitle: String
+    val skillsEmptySubtitle: String
+    val skillsAddBtn: String
+    val skillsImportBtn: String
+    val skillsExportBtn: String
+    val skillsNameLabel: String
+    val skillsDescLabel: String
+    val skillsCategoryLabel: String
+    val skillsBodyLabel: String
+    val automationsTitle: String
+    val automationsSubtitle: String
+    val automationsEmptyTitle: String
+    val automationsEmptySubtitle: String
+    val automationsTabJobs: String
+    val automationsTabRuns: String
+    val automationsAddBtn: String
+    val automationsRunNowBtn: String
+    val automationsPromptLabel: String
+    val automationsIntervalLabel: String
+    val automationsDeliveryLabel: String
+    val hermesSettingsTitle: String
+    val hermesSettingsSubtitle: String
+    val hermesBrainEnabledLabel: String
+    val hermesSkillsEnabledLabel: String
+    val hermesAutoSkillLabel: String
+    val hermesMemoryNudgeLabel: String
+    val hermesOpenSkillsBtn: String
+    val hermesOpenAutomationsBtn: String
+    val hermesOpenOperationsBtn: String
+    val hermesFoldersTitle: String
+    val hermesFoldersSubtitle: String
+    val hermesMountFolderBtn: String
+    val hermesMountReadOnlyLabel: String
+    val hermesMcpTitle: String
+    val hermesMcpSubtitle: String
+    val hermesAddMcpBtn: String
+    val hermesSyncMcpBtn: String
+    val hermesTermuxTitle: String
+    val hermesTermuxSubtitle: String
+    val hermesTermuxEnableLabel: String
+    val hermesTermuxRequireApprovalLabel: String
+    val hermesTermuxModeLabel: String
+    val hermesBridgeUrlLabel: String
+    val hermesAllowlistLabel: String
+    val hermesCopySetupBtn: String
+    val hermesTestBridgeBtn: String
+    val hermesTelegramTitle: String
+    val hermesTelegramSubtitle: String
+    val hermesTelegramEnableLabel: String
+    val hermesTelegramChatsLabel: String
+    val hermesTelegramTestBtn: String
+    val hermesTelegramPollBtn: String
 }
 
 private object ArabicStrings : AppStrings {
@@ -552,6 +617,70 @@ private object ArabicStrings : AppStrings {
     override val requireFinalSignOffLabel = "طلب توقيع يدوي قبل التسليم النهائي"
     override val reviewPassAvgLabel = "متوسط نجاح المراجعة (5-9.5)"
     override val reviewPassMinLabel = "أدنى درجة للبعد (3-9)"
+    override val tabOperations = "العمليات"
+    override val operationsTitle = "وحدة العمليات الحية (Hermes)"
+    override val operationsSubtitle = "متابعة خطوات الوكلاء، الأدوات، المهارات، الذاكرة، وموافقات تيرمكس والملفات لحظياً"
+    override val operationsEmptyTitle = "لا توجد عمليات مسجلة بعد"
+    override val operationsEmptySubtitle = "ستظهر هنا كل جولة وكيل، واستدعاء أداة، وتفعيل مهارة، وموافقة معلقة فور بدء العمل."
+    override val operationsRunningNowLabel = "قيد التنفيذ الآن"
+    override val operationsPendingApprovalsTitle = "موافقات معلّقة (تيرمكس / ملفات الهاتف / إجراءات خارجية)"
+    override val operationsClearBtn = "مسح السجل"
+    override val operationsSearchHint = "ابحث في العمليات والأدوات والمهارات..."
+    override val operationsMemorySummaryTitle = "ذاكرة هيرمس وملف الرئيس"
+    override val skillsTitle = "مهارات الشركة (SKILL.md)"
+    override val skillsSubtitle = "قوالب خبرات متوافقة مع agentskills.io تتعلم تلقائياً وتُحقن في عقل الموظفين"
+    override val skillsEmptyTitle = "لا توجد مهارات مضافة"
+    override val skillsEmptySubtitle = "أضف مهارة يدوياً أو استورد ملف SKILL.md / ZIP أو دع الموظفين يستخلصونها تلقائياً."
+    override val skillsAddBtn = "مهارة جديدة"
+    override val skillsImportBtn = "استيراد (.md / .zip)"
+    override val skillsExportBtn = "تصدير ZIP"
+    override val skillsNameLabel = "اسم المهارة (إنجليزي بشرطات)"
+    override val skillsDescLabel = "الوصف المختصر"
+    override val skillsCategoryLabel = "التصنيف (research / finance / engineering / operations)"
+    override val skillsBodyLabel = "محتوى المهارة (Markdown)"
+    override val automationsTitle = "المهام المجدولة (Automations)"
+    override val automationsSubtitle = "مهام خلفية عبر WorkManager تصمد بعد إعادة التشغيل مع تسليم مرن"
+    override val automationsEmptyTitle = "لا توجد مهام مجدولة"
+    override val automationsEmptySubtitle = "أنشئ مهمة دورية أو لمرة واحدة ليتم تنفيذها وتسليمها للإشعارات أو الملفات أو تيليجرام."
+    override val automationsTabJobs = "الجداول"
+    override val automationsTabRuns = "سجل التشغيل"
+    override val automationsAddBtn = "جدولة مهمة"
+    override val automationsRunNowBtn = "تشغيل الآن"
+    override val automationsPromptLabel = "تعليمات المهمة (Prompt)"
+    override val automationsIntervalLabel = "التكرار (بالساعات)"
+    override val automationsDeliveryLabel = "قناة التسليم"
+    override val hermesSettingsTitle = "عقل هيرمس (Hermes Brain) والقدرات المتكاملة"
+    override val hermesSettingsSubtitle = "تفعيل المهارات، الذاكرة التراكمية، مجلدات الهاتف، خوادم MCP، تيرمكس، وجسر تيليجرام"
+    override val hermesBrainEnabledLabel = "دمج عقل هيرمس في كل الموظفين"
+    override val hermesSkillsEnabledLabel = "اختيار وحقن مهارات SKILL.md تلقائياً"
+    override val hermesAutoSkillLabel = "استخلاص مهارات جديدة بعد المهام المعقدة"
+    override val hermesMemoryNudgeLabel = "تحديث الذاكرة التراكمية وملف المستخدم دورياً"
+    override val hermesOpenSkillsBtn = "إدارة المهارات"
+    override val hermesOpenAutomationsBtn = "المهام المجدولة"
+    override val hermesOpenOperationsBtn = "شاشة العمليات الحية"
+    override val hermesFoldersTitle = "مجلدات الهاتف المصرح بها (SAF)"
+    override val hermesFoldersSubtitle = "امنح الموظفين وصولاً آمناً إلى أي مجلد تختاره على ذاكرة الهاتف"
+    override val hermesMountFolderBtn = "اختيار مجلد من الهاتف"
+    override val hermesMountReadOnlyLabel = "ربط المجلد للقراءة فقط (Read-only)"
+    override val hermesMcpTitle = "خوادم الأدوات السحابية (MCP HTTP/SSE)"
+    override val hermesMcpSubtitle = "أضف خوادم MCP لمزامنة أدوات خارجية مباشرة مع سجل أدوات الموظفين"
+    override val hermesAddMcpBtn = "إضافة خادم MCP"
+    override val hermesSyncMcpBtn = "مزامنة الأدوات"
+    override val hermesTermuxTitle = "جسر تيرمكس (Termux) وطرفية هيرمس"
+    override val hermesTermuxSubtitle = "تنفيذ أوامر تيرمكس محلياً عبر RUN_COMMAND أو جسر HTTP بموافقة مسبقة"
+    override val hermesTermuxEnableLabel = "تفعيل أداة termux.exec للموظفين"
+    override val hermesTermuxRequireApprovalLabel = "طلب موافقة الرئيس قبل تنفيذ أي أمر تيرمكس"
+    override val hermesTermuxModeLabel = "وضع التشغيل"
+    override val hermesBridgeUrlLabel = "رابط جسر هيرمس HTTP"
+    override val hermesAllowlistLabel = "البادئات المسموحة تلقائياً (Allowlist)"
+    override val hermesCopySetupBtn = "نسخ أوامر تجهيز تيرمكس"
+    override val hermesTestBridgeBtn = "فحص الاتصال / تيرمكس"
+    override val hermesTelegramTitle = "جسر تيليجرام الاختياري (Paired Chats)"
+    override val hermesTelegramSubtitle = "استلام وإرسال التنبيهات والتقارير للمحادثات المعتمدة فقط"
+    override val hermesTelegramEnableLabel = "تفعيل جسر تيليجرام"
+    override val hermesTelegramChatsLabel = "معرفات المحادثات المعتمدة (مفصولة بفاصلة)"
+    override val hermesTelegramTestBtn = "اختبار البوت"
+    override val hermesTelegramPollBtn = "سحب الرسائل الآن"
 }
 
 private object EnglishStrings : AppStrings {
@@ -821,6 +950,70 @@ private object EnglishStrings : AppStrings {
     override val requireFinalSignOffLabel = "Require final sign-off before delivery"
     override val reviewPassAvgLabel = "Review Pass Avg (5-9.5)"
     override val reviewPassMinLabel = "Review Min Score (3-9)"
+    override val tabOperations = "Ops"
+    override val operationsTitle = "Hermes Live Operations"
+    override val operationsSubtitle = "Real-time turns, tools, skills, memory updates, MCP calls, and Termux approvals"
+    override val operationsEmptyTitle = "No live operations recorded yet"
+    override val operationsEmptySubtitle = "Agent turns, tool calls, skill activations, memory updates, and approval gates appear here live."
+    override val operationsRunningNowLabel = "Running now"
+    override val operationsPendingApprovalsTitle = "Pending Approvals (Termux / Device Write / External)"
+    override val operationsClearBtn = "Clear Log"
+    override val operationsSearchHint = "Search operations, tools, or skills..."
+    override val operationsMemorySummaryTitle = "Curated MEMORY & USER Profile"
+    override val skillsTitle = "Skills Catalog (SKILL.md)"
+    override val skillsSubtitle = "agentskills.io-compatible playbooks injected automatically into employee prompts"
+    override val skillsEmptyTitle = "No skills available yet"
+    override val skillsEmptySubtitle = "Create a skill, import SKILL.md / ZIP files, or let employees distill playbooks automatically."
+    override val skillsAddBtn = "New Skill"
+    override val skillsImportBtn = "Import (.md / .zip)"
+    override val skillsExportBtn = "Export ZIP"
+    override val skillsNameLabel = "Skill Slug (kebab-case)"
+    override val skillsDescLabel = "Short Description"
+    override val skillsCategoryLabel = "Category (research / finance / engineering / operations)"
+    override val skillsBodyLabel = "Playbook Markdown"
+    override val automationsTitle = "Scheduled Automations"
+    override val automationsSubtitle = "WorkManager jobs surviving device reboot with multi-target delivery"
+    override val automationsEmptyTitle = "No automations scheduled"
+    override val automationsEmptySubtitle = "Schedule recurring or one-shot jobs delivered to Notifications, Workspace Files, Telegram, or Bridge."
+    override val automationsTabJobs = "Schedules"
+    override val automationsTabRuns = "Run History"
+    override val automationsAddBtn = "New Schedule"
+    override val automationsRunNowBtn = "Run Now"
+    override val automationsPromptLabel = "Execution Prompt"
+    override val automationsIntervalLabel = "Cadence (Hours)"
+    override val automationsDeliveryLabel = "Delivery Target"
+    override val hermesSettingsTitle = "Hermes Brain & Native Capabilities"
+    override val hermesSettingsSubtitle = "Skills, curated memory, SAF phone folders, Cloud MCP servers, Termux & Telegram bridge"
+    override val hermesBrainEnabledLabel = "Enable Hermes Brain for all employees"
+    override val hermesSkillsEnabledLabel = "Auto-select & inject SKILL.md playbooks"
+    override val hermesAutoSkillLabel = "Auto-extract skills after multi-tool tasks"
+    override val hermesMemoryNudgeLabel = "Periodic MEMORY & USER reflection nudges"
+    override val hermesOpenSkillsBtn = "Skills Catalog"
+    override val hermesOpenAutomationsBtn = "Automations"
+    override val hermesOpenOperationsBtn = "Live Operations"
+    override val hermesFoldersTitle = "Mounted Phone Folders (SAF)"
+    override val hermesFoldersSubtitle = "Grant employees safe access to chosen device folders via Android Photo/Document tree picker"
+    override val hermesMountFolderBtn = "Mount Phone Folder"
+    override val hermesMountReadOnlyLabel = "Mount as Read-Only"
+    override val hermesMcpTitle = "Cloud MCP Servers (HTTP / SSE)"
+    override val hermesMcpSubtitle = "Connect external MCP servers and sync tools directly into employee toolsets"
+    override val hermesAddMcpBtn = "Add MCP Server"
+    override val hermesSyncMcpBtn = "Sync Tools"
+    override val hermesTermuxTitle = "Termux & Hermes Bridge"
+    override val hermesTermuxSubtitle = "Run commands via Termux RUN_COMMAND or HTTP bridge with allowlist & Chairman approval"
+    override val hermesTermuxEnableLabel = "Enable termux.exec tool for employees"
+    override val hermesTermuxRequireApprovalLabel = "Require Chairman approval before executing commands"
+    override val hermesTermuxModeLabel = "Execution Mode"
+    override val hermesBridgeUrlLabel = "Hermes HTTP Bridge URL"
+    override val hermesAllowlistLabel = "Safe Command Prefix Allowlist"
+    override val hermesCopySetupBtn = "Copy Termux Setup Commands"
+    override val hermesTestBridgeBtn = "Test Termux / Bridge"
+    override val hermesTelegramTitle = "Optional Telegram Gateway (Paired Chats)"
+    override val hermesTelegramSubtitle = "Receive commands & deliver reports exclusively to allowlisted paired chat IDs"
+    override val hermesTelegramEnableLabel = "Enable Telegram Bridge"
+    override val hermesTelegramChatsLabel = "Allowed Paired Chat IDs (comma-separated)"
+    override val hermesTelegramTestBtn = "Test Bot"
+    override val hermesTelegramPollBtn = "Poll Now"
 }
 
 @Composable

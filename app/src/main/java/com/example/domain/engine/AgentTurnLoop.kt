@@ -59,7 +59,10 @@ class AgentTurnLoop(
     private val providerRepository: ProviderRepository,
     private val modelResolver: EmployeeModelResolver,
     private val fallbackExecutor: FallbackLlmExecutor,
-    private val toolExecutor: AgentToolExecutor = EmptyToolExecutor()
+    private val toolExecutor: AgentToolExecutor = EmptyToolExecutor(),
+    private val skillManager: SkillManager? = null,
+    private val hermesMemoryEngine: HermesMemoryEngine? = null,
+    private val operationRecorder: OperationEventRecorder? = null
 ) {
     companion object {
         const val KEY_MAX_STEPS_PER_TASK = "limit_max_steps_per_task"
@@ -121,6 +124,35 @@ class AgentTurnLoop(
             query = "${task.title} ${task.description}",
             limit = 5
         )
+        val hermesEnabled = database.storageDao().getSetting(com.example.data.tools.RoleScopedToolExecutor.KEY_HERMES_BRAIN_ENABLED) != "false"
+        val selectedSkills = if (hermesEnabled && skillManager != null) {
+            skillManager.selectRelevantSkills("${task.title} ${task.description} ${employee.title}", limit = 2)
+        } else emptyList()
+        val memorySnapshot = if (hermesEnabled && hermesMemoryEngine != null) {
+            hermesMemoryEngine.getSnapshot()
+        } else null
+
+        if (selectedSkills.isNotEmpty()) {
+            operationRecorder?.recordInstant(
+                category = "SKILL",
+                projectId = project.id,
+                taskId = task.id,
+                employeeId = employee.id,
+                title = "${employee.name} activated ${selectedSkills.size} skill(s)",
+                detail = selectedSkills.joinToString(", ") { "${it.name} (${it.category})" },
+                status = "SUCCESS",
+                mirrorToAudit = true
+            )
+        }
+        val turnOpStarted = System.currentTimeMillis()
+        val turnOpId = operationRecorder?.startOperation(
+            category = "TURN",
+            projectId = project.id,
+            taskId = task.id,
+            employeeId = employee.id,
+            title = "${employee.name}: ${task.title}",
+            detail = "Model=${primaryRoute.modelId}, tools=${allowedTools.size}, skills=${selectedSkills.size}"
+        )
 
         val briefAndPlanSummary = buildBriefAndPlanSummary(project)
         val depOutputs = loadDependencyOutputs(project.id, task.id)
@@ -177,11 +209,16 @@ class AgentTurnLoop(
         var lastModelUsed = primaryRoute.modelId
         var usedAnyFallback = false
         var validationRepairCount = 0
+        var turnOpStatus = "FAILED"
+        var turnOpDetail = "Turn interrupted"
 
+        try {
         for (step in 1..maxSteps) {
             coroutineContext.ensureActive()
 
             if (isExecutionPaused(project.id)) {
+                turnOpStatus = "WARNING"
+                turnOpDetail = "Execution paused by Chairman."
                 return TurnOutcome.Paused("Execution paused by Chairman.", forBudget = false)
             }
 
@@ -234,7 +271,9 @@ class AgentTurnLoop(
                     useStructuredToolFallback = useStructuredFallback,
                     replyLanguageHint = project.language,
                     contextWindowTokens = contextWindow,
-                    historyMessages = history
+                    historyMessages = history,
+                    relevantSkills = selectedSkills,
+                    hermesMemorySnapshot = memorySnapshot
                 )
             )
 
@@ -427,13 +466,60 @@ class AgentTurnLoop(
                 totalOutTokens = totalOut,
                 totalCostUsd = totalCost
             )
+            if (hermesEnabled) {
+                if (selectedSkills.isNotEmpty()) {
+                    skillManager?.recordSkillUsage(selectedSkills.map { it.id }, success = true)
+                }
+                skillManager?.maybeExtractSkillAfterTask(
+                    projectId = project.id,
+                    taskId = task.id,
+                    taskTitle = task.title,
+                    taskDescription = task.description,
+                    employee = employee,
+                    stepsTaken = step,
+                    traceEntries = traceEntries,
+                    finalSummary = payload.summary
+                )
+                hermesMemoryEngine?.onTaskCompletedNudge(
+                    projectId = project.id,
+                    taskId = task.id,
+                    taskTitle = task.title,
+                    employee = employee,
+                    summary = payload.summary,
+                    projectLanguage = project.language
+                )
+            }
+            turnOpStatus = "SUCCESS"
+            turnOpDetail = "Completed in $step step(s), ${traceEntries.size} tool call(s) — ${payload.summary.take(200)}"
             return TurnOutcome.Success(
                 resultJson = json.encodeToString(payload),
                 toolTraceJson = json.encodeToString(traceEntries)
             )
         }
 
+        if (selectedSkills.isNotEmpty() && hermesEnabled) {
+            skillManager?.recordSkillUsage(selectedSkills.map { it.id }, success = false)
+        }
+        turnOpStatus = "FAILED"
+        turnOpDetail = "Exceeded max step limit ($maxSteps)"
         return TurnOutcome.Failed("Task exceeded max step limit ($maxSteps) without producing a final answer.")
+        } finally {
+            if (turnOpId != null) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    operationRecorder?.finishOperation(
+                        id = turnOpId,
+                        category = "TURN",
+                        projectId = project.id,
+                        taskId = task.id,
+                        employeeId = employee.id,
+                        title = "${employee.name}: ${task.title}",
+                        detail = turnOpDetail,
+                        status = turnOpStatus,
+                        durationMs = (System.currentTimeMillis() - turnOpStarted).coerceAtLeast(0L)
+                    )
+                }
+            }
+        }
     }
 
     private fun startOfTodayUtcMs(): Long {
