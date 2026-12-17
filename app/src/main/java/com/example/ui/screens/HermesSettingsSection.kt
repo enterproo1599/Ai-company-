@@ -82,7 +82,8 @@ fun HermesSettingsSection(
     onSaveTelegramSettings: (Boolean, String, String?) -> Unit,
     onTestTelegram: () -> Unit,
     onPollTelegram: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    onOpenTerminal: () -> Unit = {}
 ) {
     val clipboard = LocalClipboardManager.current
     var mountReadOnly by remember { mutableStateOf(false) }
@@ -169,6 +170,11 @@ fun HermesSettingsSection(
                     Icon(Icons.Outlined.Schedule, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(strings.hermesOpenAutomationsBtn)
+                }
+                OutlinedButton(onClick = onOpenTerminal, modifier = Modifier.testTag("settings_open_terminal_btn")) {
+                    Icon(Icons.Outlined.Terminal, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.terminalOpenBtn)
                 }
             }
         }
@@ -333,9 +339,13 @@ fun HermesSettingsSection(
                 }
             }
             Text(
-                text = if (hermesState.termuxInstalled) "Termux app detected (com.termux)" else "Termux not installed yet (use Termux from F-Droid or HTTP Bridge)",
+                text = if (hermesState.termuxInstalled) {
+                    "Internal Terminal Ready • External Termux app also detected (com.termux)"
+                } else {
+                    "Internal Command Terminal Ready (employees can run commands directly without external Termux)"
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.primary
             )
             SettingSwitchRow(
                 label = strings.hermesTermuxEnableLabel,
@@ -350,7 +360,15 @@ fun HermesSettingsSection(
                 testTag = "switch_termux_require_approval"
             )
             Text(strings.hermesTermuxModeLabel, style = MaterialTheme.typography.labelSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = termuxMode == "INTERNAL",
+                    onClick = { termuxMode = "INTERNAL" },
+                    label = { Text("Internal Terminal") }
+                )
                 FilterChip(
                     selected = termuxMode == "TERMUX_INTENT",
                     onClick = { termuxMode = "TERMUX_INTENT" },
@@ -418,6 +436,14 @@ fun HermesSettingsSection(
                     Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(strings.hermesCopySetupBtn)
+                }
+                Button(
+                    onClick = onOpenTerminal,
+                    modifier = Modifier.testTag("termux_open_terminal_btn")
+                ) {
+                    Icon(Icons.Outlined.Terminal, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(strings.terminalOpenBtn)
                 }
             }
         }

@@ -25,16 +25,19 @@ data class CompanyLimitsConfig(
     val reviewPassAvgThreshold: Double = RiskBasedReviewEngine.DEFAULT_PASS_AVG_THRESHOLD,
     val reviewPassMinScore: Int = RiskBasedReviewEngine.DEFAULT_PASS_MIN_SCORE,
     val companyPaused: Boolean = false,
-    val biometricLockEnabled: Boolean = false
+    val biometricLockEnabled: Boolean = false,
+    val budgetCapsEnabled: Boolean = DEFAULT_BUDGET_CAPS_ENABLED
 ) {
     companion object {
         const val KEY_PROJECT_BUDGET_USD = "limit_project_budget_usd"
         const val KEY_BIOMETRIC_LOCK = "biometric_lock_enabled"
         const val KEY_AUTO_APPROVE_PLANS = "auto_approve_plans"
         const val KEY_REQUIRE_FINAL_SIGNOFF = "require_final_signoff"
+        const val KEY_BUDGET_CAPS_ENABLED = "budget_caps_enabled"
         const val DEFAULT_PROJECT_BUDGET_USD = 15.00
         const val DEFAULT_AUTO_APPROVE_PLANS = true
         const val DEFAULT_REQUIRE_FINAL_SIGNOFF = false
+        const val DEFAULT_BUDGET_CAPS_ENABLED = true
 
         suspend fun load(storageDao: StorageDao): CompanyLimitsConfig {
             val autoApproveRaw = storageDao.getSetting(KEY_AUTO_APPROVE_PLANS)
@@ -62,11 +65,15 @@ data class CompanyLimitsConfig(
                 reviewPassMinScore = storageDao.getSetting(RiskBasedReviewEngine.KEY_REVIEW_PASS_MIN)
                     ?.toIntOrNull()?.coerceIn(3, 9) ?: RiskBasedReviewEngine.DEFAULT_PASS_MIN_SCORE,
                 companyPaused = storageDao.getSetting(AgentTurnLoop.KEY_COMPANY_PAUSED) == "true",
-                biometricLockEnabled = storageDao.getSetting(KEY_BIOMETRIC_LOCK) == "true"
+                biometricLockEnabled = storageDao.getSetting(KEY_BIOMETRIC_LOCK) == "true",
+                budgetCapsEnabled = storageDao.getSetting(KEY_BUDGET_CAPS_ENABLED) != "false"
             )
         }
 
         suspend fun saveLimits(storageDao: StorageDao, config: CompanyLimitsConfig) {
+            storageDao.putSetting(
+                SettingEntity(KEY_BUDGET_CAPS_ENABLED, config.budgetCapsEnabled.toString())
+            )
             storageDao.putSetting(
                 SettingEntity(DagScheduler.KEY_CONCURRENT_TASKS, config.concurrentTasks.coerceIn(1, 12).toString())
             )

@@ -62,8 +62,8 @@ data class HermesSettingsState(
     val requireDeviceWriteApproval: Boolean = false,
     val mcpServers: List<McpServerEntity> = emptyList(),
     val termuxEnabled: Boolean = false,
-    val termuxRequireApproval: Boolean = true,
-    val termuxMode: String = "TERMUX_INTENT",
+    val termuxRequireApproval: Boolean = false,
+    val termuxMode: String = "INTERNAL",
     val termuxInstalled: Boolean = false,
     val bridgeUrl: String = TermuxBridgeClient.DEFAULT_BRIDGE_URL,
     val termuxAllowlist: String = TermuxBridgeClient.DEFAULT_ALLOWLIST,
@@ -78,6 +78,7 @@ data class ProviderDashboardState(
     val defaultModel: ModelSelection = ModelSelection(),
     val utilityModel: ModelSelection = ModelSelection(),
     val totalSpendUsd: Double = 0.0,
+    val totalTokens: Long = 0L,
     val isBusy: Boolean = false,
     val toolsState: ToolsSettingsState = ToolsSettingsState(),
     val limitsConfig: CompanyLimitsConfig = CompanyLimitsConfig(),
@@ -134,9 +135,9 @@ class SettingsViewModel(
             memoryNudgeEnabled = dao.getSetting(HermesMemoryEngine.KEY_MEMORY_NUDGE_ENABLED) != "false",
             mcpEnabled = dao.getSetting(McpToolRegistryAdapter.KEY_MCP_ENABLED) != "false",
             requireDeviceWriteApproval = dao.getSetting(RoleScopedToolExecutor.KEY_REQUIRE_DEVICE_WRITE_APPROVAL) == "true",
-            termuxEnabled = dao.getSetting(RoleScopedToolExecutor.KEY_TERMUX_ENABLED) == "true",
-            termuxRequireApproval = dao.getSetting(TermuxBridgeClient.KEY_TERMUX_REQUIRE_APPROVAL) != "false",
-            termuxMode = dao.getSetting(TermuxBridgeClient.KEY_TERMUX_MODE)?.ifBlank { null } ?: "TERMUX_INTENT",
+            termuxEnabled = dao.getSetting(RoleScopedToolExecutor.KEY_TERMUX_ENABLED) != "false",
+            termuxRequireApproval = dao.getSetting(TermuxBridgeClient.KEY_TERMUX_REQUIRE_APPROVAL) == "true",
+            termuxMode = dao.getSetting(TermuxBridgeClient.KEY_TERMUX_MODE)?.ifBlank { null } ?: "INTERNAL",
             termuxInstalled = termuxBridgeClient?.isTermuxInstalled() == true,
             bridgeUrl = dao.getSetting(TermuxBridgeClient.KEY_BRIDGE_URL)?.ifBlank { null } ?: TermuxBridgeClient.DEFAULT_BRIDGE_URL,
             termuxAllowlist = dao.getSetting(TermuxBridgeClient.KEY_TERMUX_ALLOWLIST)?.ifBlank { null } ?: TermuxBridgeClient.DEFAULT_ALLOWLIST,
@@ -189,6 +190,7 @@ class SettingsViewModel(
         providerRepository.observeDefaultModel(),
         providerRepository.observeUtilityModel(),
         providerRepository.observeTotalSpendUsd(),
+        database?.storageDao()?.observeTotalTokens() ?: flowOf(0L),
         busyFlag,
         toolsStateFlow,
         limitsFlow,
@@ -199,15 +201,17 @@ class SettingsViewModel(
         val defaultModel = values[1] as ModelSelection
         val utilityModel = values[2] as ModelSelection
         val spend = values[3] as Double
-        val busy = values[4] as Boolean
-        val tools = values[5] as ToolsSettingsState
-        val limits = values[6] as CompanyLimitsConfig
-        val hermes = values[7] as HermesSettingsState
+        val tokens = values[4] as Long
+        val busy = values[5] as Boolean
+        val tools = values[6] as ToolsSettingsState
+        val limits = values[7] as CompanyLimitsConfig
+        val hermes = values[8] as HermesSettingsState
         ProviderDashboardState(
             providers = providers,
             defaultModel = defaultModel,
             utilityModel = utilityModel,
             totalSpendUsd = spend,
+            totalTokens = tokens,
             isBusy = busy,
             toolsState = tools,
             limitsConfig = limits,

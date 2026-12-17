@@ -48,6 +48,7 @@ import com.example.ui.screens.PlaygroundViewModel
 import com.example.ui.screens.RoutingViewModel
 import com.example.ui.screens.SettingsViewModel
 import com.example.ui.screens.SkillsViewModel
+import com.example.ui.screens.TerminalViewModel
 import com.example.ui.theme.AiCompanyTheme
 import com.example.ui.theme.rememberAppStrings
 import org.koin.androidx.compose.koinViewModel
@@ -105,6 +106,7 @@ class MainActivity : FragmentActivity() {
             val operationsViewModel: OperationsViewModel = koinViewModel()
             val skillsViewModel: SkillsViewModel = koinViewModel()
             val automationsViewModel: AutomationsViewModel = koinViewModel()
+            val terminalViewModel: TerminalViewModel = koinViewModel()
 
             val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
             val dashboardState by settingsViewModel.dashboardState.collectAsStateWithLifecycle()
@@ -120,6 +122,7 @@ class MainActivity : FragmentActivity() {
             val operationsState by operationsViewModel.uiState.collectAsStateWithLifecycle()
             val skillsState by skillsViewModel.uiState.collectAsStateWithLifecycle()
             val automationsState by automationsViewModel.uiState.collectAsStateWithLifecycle()
+            val terminalState by terminalViewModel.uiState.collectAsStateWithLifecycle()
 
             var isSessionUnlocked by remember { mutableStateOf(false) }
             var authError by remember { mutableStateOf<String?>(null) }
@@ -357,7 +360,16 @@ class MainActivity : FragmentActivity() {
                         onTestTermuxBridge = settingsViewModel::testTermuxOrBridge,
                         onSaveTelegramSettings = settingsViewModel::saveTelegramSettings,
                         onTestTelegram = settingsViewModel::testTelegramBot,
-                        onPollTelegram = settingsViewModel::pollTelegramOnce
+                        onPollTelegram = settingsViewModel::pollTelegramOnce,
+                        terminalState = terminalState,
+                        terminalEvents = terminalViewModel.events,
+                        onSelectTerminalMode = terminalViewModel::selectMode,
+                        onTerminalCommandChange = terminalViewModel::setCommandInput,
+                        onTerminalWorkdirChange = terminalViewModel::setWorkdirInput,
+                        onTerminalInsertQuickCommand = terminalViewModel::insertQuickCommand,
+                        onTerminalEnableTermux = terminalViewModel::enableTermuxExecution,
+                        onTerminalRunCommand = { terminalViewModel.runCommand() },
+                        onTerminalClearHistory = terminalViewModel::clearHistory
                     )
                 }
             }

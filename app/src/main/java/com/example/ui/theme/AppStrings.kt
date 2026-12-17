@@ -279,6 +279,8 @@ interface AppStrings {
     // Phase 4 — Autonomous Execution, Spend Caps & Calibrated Review Thresholds
     val limitPerTaskBudgetLabel: String
     val limitDailySpendCapLabel: String
+    val budgetCapsEnabledLabel: String
+    val totalTokensLabel: String
     val autoApprovePlansSettingLabel: String
     val requireFinalSignOffLabel: String
     val reviewPassAvgLabel: String
@@ -348,6 +350,13 @@ interface AppStrings {
     val hermesTelegramChatsLabel: String
     val hermesTelegramTestBtn: String
     val hermesTelegramPollBtn: String
+    val terminalTitle: String
+    val terminalSubtitle: String
+    val terminalOpenBtn: String
+    val terminalRunBtn: String
+    val terminalClearBtn: String
+    val terminalHint: String
+    val terminalEmptyHint: String
 }
 
 private object ArabicStrings : AppStrings {
@@ -613,6 +622,8 @@ private object ArabicStrings : AppStrings {
     override val routingChipDesc = "تبديل النموذج النشط"
     override val limitPerTaskBudgetLabel = "سقف ميزانية المهمة ($)"
     override val limitDailySpendCapLabel = "سقف الإنفاق اليومي ($)"
+    override val budgetCapsEnabledLabel = "تفعيل قيود وحدود التكلفة والميزانية (إلغاء = تشغيل مفتوح)"
+    override val totalTokensLabel = "إجمالي التوكنز"
     override val autoApprovePlansSettingLabel = "اعتماد الخطط تلقائياً بدون إيقاف"
     override val requireFinalSignOffLabel = "طلب توقيع يدوي قبل التسليم النهائي"
     override val reviewPassAvgLabel = "متوسط نجاح المراجعة (5-9.5)"
@@ -681,6 +692,13 @@ private object ArabicStrings : AppStrings {
     override val hermesTelegramChatsLabel = "معرفات المحادثات المعتمدة (مفصولة بفاصلة)"
     override val hermesTelegramTestBtn = "اختبار البوت"
     override val hermesTelegramPollBtn = "سحب الرسائل الآن"
+    override val terminalTitle = "محرر الأوامر والطرفية (Terminal)"
+    override val terminalSubtitle = "تنفيذ أوامر محلية وعلى مجلدات الهاتف وجسر تيرمكس وهيرمس مباشرة"
+    override val terminalOpenBtn = "محرر الأوامر"
+    override val terminalRunBtn = "تشغيل"
+    override val terminalClearBtn = "مسح الشاشة"
+    override val terminalHint = "اكتب أمراً مثل: ls أو ls device أو python3 --version"
+    override val terminalEmptyHint = "اكتب help لعرض الأوامر المحلية وملفات الهاتف، أو اختر Termux / HTTP Bridge لتشغيل أوامر النظام."
 }
 
 private object EnglishStrings : AppStrings {
@@ -946,6 +964,8 @@ private object EnglishStrings : AppStrings {
     override val routingChipDesc = "Quick switch active model route"
     override val limitPerTaskBudgetLabel = "Per-Task Budget Cap ($)"
     override val limitDailySpendCapLabel = "Daily Spend Cap ($)"
+    override val budgetCapsEnabledLabel = "Enforce Budget & Spend Caps (OFF = Unrestricted)"
+    override val totalTokensLabel = "Total Tokens"
     override val autoApprovePlansSettingLabel = "Auto-approve generated plans"
     override val requireFinalSignOffLabel = "Require final sign-off before delivery"
     override val reviewPassAvgLabel = "Review Pass Avg (5-9.5)"
@@ -1014,6 +1034,13 @@ private object EnglishStrings : AppStrings {
     override val hermesTelegramChatsLabel = "Allowed Paired Chat IDs (comma-separated)"
     override val hermesTelegramTestBtn = "Test Bot"
     override val hermesTelegramPollBtn = "Poll Now"
+    override val terminalTitle = "Command Editor & Terminal"
+    override val terminalSubtitle = "Run commands on Local Workspace, SAF Phone Folders, Termux & Hermes Bridge"
+    override val terminalOpenBtn = "Command Terminal"
+    override val terminalRunBtn = "Run"
+    override val terminalClearBtn = "Clear"
+    override val terminalHint = "Type a command (e.g. ls, ls device, python3 --version)..."
+    override val terminalEmptyHint = "Type 'help' for local & SAF phone commands, or switch to Termux / HTTP Bridge to run shell commands."
 }
 
 @Composable

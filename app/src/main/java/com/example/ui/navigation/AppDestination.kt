@@ -56,4 +56,7 @@ sealed interface AppDestination {
 
     @Serializable
     data object Routing : AppDestination
+
+    @Serializable
+    data object Terminal : AppDestination
 }

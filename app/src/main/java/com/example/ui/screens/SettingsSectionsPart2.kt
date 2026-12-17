@@ -172,6 +172,23 @@ fun LimitsAndPauseSection(
                 )
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = strings.budgetCapsEnabledLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = limits.budgetCapsEnabled,
+                    onCheckedChange = { onSaveLimits(limits.copy(budgetCapsEnabled = it)) },
+                    modifier = Modifier.testTag("switch_budget_caps_enabled")
+                )
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = concurrentText,

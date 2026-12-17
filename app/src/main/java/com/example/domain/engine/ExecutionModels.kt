@@ -13,7 +13,8 @@ data class ToolCallTraceEntry(
     val argumentsJson: String,
     val durationMs: Long,
     val success: Boolean,
-    val outputPreview: String
+    val outputPreview: String,
+    val thought: String? = null
 )
 
 @Serializable
@@ -25,8 +26,16 @@ data class TaskResultPayload(
     val stepsTaken: Int,
     val totalInTokens: Int,
     val totalOutTokens: Int,
-    val totalCostUsd: Double
-)
+    val totalCostUsd: Double,
+    val thoughts: List<String> = emptyList()
+) {
+    val totalTokens: Int get() = totalInTokens + totalOutTokens
+    fun formattedTokens(): String = if (totalTokens >= 1_000) {
+        String.format(java.util.Locale.US, "%.1fk", totalTokens / 1000.0)
+    } else {
+        "$totalTokens"
+    }
+}
 
 data class ToolExecutionOutcome(
     val source: String,

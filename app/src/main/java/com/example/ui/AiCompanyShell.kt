@@ -271,7 +271,16 @@ fun AiCompanyShell(
     onTestTermuxBridge: () -> Unit = {},
     onSaveTelegramSettings: (Boolean, String, String?) -> Unit = { _, _, _ -> },
     onTestTelegram: () -> Unit = {},
-    onPollTelegram: () -> Unit = {}
+    onPollTelegram: () -> Unit = {},
+    terminalState: com.example.ui.screens.TerminalUiState = com.example.ui.screens.TerminalUiState(),
+    terminalEvents: Flow<String> = emptyFlow(),
+    onSelectTerminalMode: (com.example.domain.engine.TerminalMode) -> Unit = {},
+    onTerminalCommandChange: (String) -> Unit = {},
+    onTerminalWorkdirChange: (String) -> Unit = {},
+    onTerminalInsertQuickCommand: (String) -> Unit = {},
+    onTerminalEnableTermux: () -> Unit = {},
+    onTerminalRunCommand: () -> Unit = {},
+    onTerminalClearHistory: () -> Unit = {}
 ) {
     val strings = rememberAppStrings(uiState.language)
     val semanticColors = LocalSemanticColors.current
@@ -303,7 +312,8 @@ fun AiCompanyShell(
         currentDestination?.hasRoute(AppDestination.AuditLog::class) == true ||
         currentDestination?.hasRoute(AppDestination.Routing::class) == true ||
         currentDestination?.hasRoute(AppDestination.Skills::class) == true ||
-        currentDestination?.hasRoute(AppDestination.Automations::class) == true
+        currentDestination?.hasRoute(AppDestination.Automations::class) == true ||
+        currentDestination?.hasRoute(AppDestination.Terminal::class) == true
 
     val tabs = listOf(
         NavTabItem(
@@ -797,7 +807,23 @@ fun AiCompanyShell(
                                 onClearLog = onClearOperationsLog,
                                 onOpenSkills = { navController.navigate(AppDestination.Skills) },
                                 onOpenAutomations = { navController.navigate(AppDestination.Automations) },
-                                onAddMemoryEntry = onAddCuratedMemory
+                                onAddMemoryEntry = onAddCuratedMemory,
+                                onOpenTerminal = { navController.navigate(AppDestination.Terminal) }
+                            )
+                        }
+                        composable<AppDestination.Terminal> {
+                            com.example.ui.screens.TerminalScreen(
+                                strings = strings,
+                                uiState = terminalState,
+                                events = terminalEvents,
+                                onSelectMode = onSelectTerminalMode,
+                                onCommandChange = onTerminalCommandChange,
+                                onWorkdirChange = onTerminalWorkdirChange,
+                                onInsertQuickCommand = onTerminalInsertQuickCommand,
+                                onEnableTermux = onTerminalEnableTermux,
+                                onRunCommand = onTerminalRunCommand,
+                                onClearHistory = onTerminalClearHistory,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                         composable<AppDestination.Skills> {
@@ -875,7 +901,8 @@ fun AiCompanyShell(
                                 onTestTermuxBridge = onTestTermuxBridge,
                                 onSaveTelegramSettings = onSaveTelegramSettings,
                                 onTestTelegram = onTestTelegram,
-                                onPollTelegram = onPollTelegram
+                                onPollTelegram = onPollTelegram,
+                                onOpenTerminal = { navController.navigate(AppDestination.Terminal) }
                             )
                         }
                         composable<AppDestination.AuditLog> {

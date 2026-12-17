@@ -62,7 +62,8 @@ class AgentTurnLoop(
     private val toolExecutor: AgentToolExecutor = EmptyToolExecutor(),
     private val skillManager: SkillManager? = null,
     private val hermesMemoryEngine: HermesMemoryEngine? = null,
-    private val operationRecorder: OperationEventRecorder? = null
+    private val operationRecorder: OperationEventRecorder? = null,
+    private val rewardManager: EmployeeRewardManager? = null
 ) {
     companion object {
         const val KEY_MAX_STEPS_PER_TASK = "limit_max_steps_per_task"
@@ -71,7 +72,7 @@ class AgentTurnLoop(
         const val KEY_DAILY_SPEND_CAP_USD = "limit_daily_spend_usd"
         const val KEY_COMPANY_PAUSED = "company_paused"
         const val KEY_PROJECT_PAUSED_PREFIX = "project_paused_"
-        const val DEFAULT_MAX_STEPS = 20
+        const val DEFAULT_MAX_STEPS = 8
         const val DEFAULT_PER_EMPLOYEE_CAP_USD = 5.00
         const val DEFAULT_PER_TASK_CAP_USD = 3.00
         const val DEFAULT_DAILY_SPEND_CAP_USD = 25.00
@@ -201,6 +202,7 @@ class AgentTurnLoop(
             )
         )
         val traceEntries = mutableListOf<ToolCallTraceEntry>()
+        val accumulatedThoughts = mutableListOf<String>()
         val toolSignatureCounts = mutableMapOf<String, Int>()
         val outputCounts = mutableMapOf<String, Int>()
         var totalIn = 0
@@ -222,35 +224,38 @@ class AgentTurnLoop(
                 return TurnOutcome.Paused("Execution paused by Chairman.", forBudget = false)
             }
 
-            // Enforce daily, project, per-task, and per-employee budget caps before issuing call
-            val dayStartMs = startOfTodayUtcMs()
-            val dailySpend = database.storageDao().getSpendSinceUsd(dayStartMs)
-            if (dailySpend >= dailyCap) {
-                return TurnOutcome.Paused(
-                    reason = "Daily spend cap ($${String.format(java.util.Locale.US, "%.2f", dailyCap)}) reached ($${String.format(java.util.Locale.US, "%.4f", dailySpend)} spent today).",
-                    forBudget = true
-                )
-            }
-            val projSpend = database.storageDao().getProjectSpendUsd(project.id)
-            if (project.budgetCapUsd > 0.0 && projSpend >= project.budgetCapUsd) {
-                return TurnOutcome.Paused(
-                    reason = "Project budget cap ($${String.format(java.util.Locale.US, "%.2f", project.budgetCapUsd)}) reached (spent $${String.format(java.util.Locale.US, "%.4f", projSpend)}).",
-                    forBudget = true
-                )
-            }
-            val taskSpendSoFar = priorTaskCost + totalCost
-            if (taskSpendSoFar >= perTaskCap) {
-                return TurnOutcome.Paused(
-                    reason = "Per-task budget cap ($${String.format(java.util.Locale.US, "%.2f", perTaskCap)}) reached on '${task.title}' (spent $${String.format(java.util.Locale.US, "%.4f", taskSpendSoFar)}).",
-                    forBudget = true
-                )
-            }
-            val empSpend = database.storageDao().getEmployeeProjectSpendUsd(project.id, employee.id)
-            if (empSpend >= perEmployeeCap) {
-                return TurnOutcome.Paused(
-                    reason = "Per-employee budget cap ($${String.format(java.util.Locale.US, "%.2f", perEmployeeCap)}) reached for ${employee.name} (spent $${String.format(java.util.Locale.US, "%.4f", empSpend)}).",
-                    forBudget = true
-                )
+            // Enforce daily, project, per-task, and per-employee budget caps unless disabled in Settings
+            val budgetCapsEnabled = database.storageDao().getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_BUDGET_CAPS_ENABLED) != "false"
+            if (budgetCapsEnabled) {
+                val dayStartMs = startOfTodayUtcMs()
+                val dailySpend = database.storageDao().getSpendSinceUsd(dayStartMs)
+                if (dailySpend >= dailyCap) {
+                    return TurnOutcome.Paused(
+                        reason = "Daily spend cap ($${String.format(java.util.Locale.US, "%.2f", dailyCap)}) reached ($${String.format(java.util.Locale.US, "%.4f", dailySpend)} spent today).",
+                        forBudget = true
+                    )
+                }
+                val projSpend = database.storageDao().getProjectSpendUsd(project.id)
+                if (project.budgetCapUsd > 0.0 && projSpend >= project.budgetCapUsd) {
+                    return TurnOutcome.Paused(
+                        reason = "Project budget cap ($${String.format(java.util.Locale.US, "%.2f", project.budgetCapUsd)}) reached (spent $${String.format(java.util.Locale.US, "%.4f", projSpend)}).",
+                        forBudget = true
+                    )
+                }
+                val taskSpendSoFar = priorTaskCost + totalCost
+                if (taskSpendSoFar >= perTaskCap) {
+                    return TurnOutcome.Paused(
+                        reason = "Per-task budget cap ($${String.format(java.util.Locale.US, "%.2f", perTaskCap)}) reached on '${task.title}' (spent $${String.format(java.util.Locale.US, "%.4f", taskSpendSoFar)}).",
+                        forBudget = true
+                    )
+                }
+                val empSpend = database.storageDao().getEmployeeProjectSpendUsd(project.id, employee.id)
+                if (empSpend >= perEmployeeCap) {
+                    return TurnOutcome.Paused(
+                        reason = "Per-employee budget cap ($${String.format(java.util.Locale.US, "%.2f", perEmployeeCap)}) reached for ${employee.name} (spent $${String.format(java.util.Locale.US, "%.4f", empSpend)}).",
+                        forBudget = true
+                    )
+                }
             }
 
             // History compaction when conversation grows long
@@ -273,7 +278,8 @@ class AgentTurnLoop(
                     contextWindowTokens = contextWindow,
                     historyMessages = history,
                     relevantSkills = selectedSkills,
-                    hermesMemorySnapshot = memorySnapshot
+                    hermesMemorySnapshot = memorySnapshot,
+                    employeeRewards = rewardManager?.getBadgeTitlesForPrompt(employee.id).orEmpty()
                 )
             )
 
@@ -400,6 +406,24 @@ class AgentTurnLoop(
                     }
                 }
 
+                val (extractedThought, _) = extractThoughtBlock(rawStepText)
+                val currentStepThought = extractedThought ?: if (resolvedCalls.isNotEmpty() && rawStepText.isNotBlank()) {
+                    rawStepText.take(800)
+                } else null
+
+                if (!currentStepThought.isNullOrBlank()) {
+                    accumulatedThoughts.add(currentStepThought)
+                    operationRecorder?.recordInstant(
+                        category = "THOUGHT",
+                        projectId = project.id,
+                        taskId = task.id,
+                        employeeId = employee.id,
+                        title = "${employee.name} (تفكير وتخطيط)",
+                        detail = currentStepThought.take(500),
+                        status = "SUCCESS"
+                    )
+                }
+
                 val assistantParts = buildList {
                     if (rawStepText.isNotEmpty()) add(Part.Text(rawStepText))
                     if (emittedToolCalls.isNotEmpty()) addAll(resolvedCalls)
@@ -420,10 +444,29 @@ class AgentTurnLoop(
                             argumentsJson = call.argumentsJson,
                             durationMs = elapsedMs,
                             success = outcome.success,
-                            outputPreview = outcome.content.take(400)
+                            outputPreview = outcome.content.take(400),
+                            thought = currentStepThought
                         )
                     )
-                    val wrapped = UntrustedEnvelope.wrap(call.name, outcome.source, outcome.content)
+                    val toolContentWithGuidance = if (outcome.success) {
+                        outcome.content
+                    } else {
+                        operationRecorder?.recordInstant(
+                            category = "TOOL",
+                            projectId = project.id,
+                            taskId = task.id,
+                            employeeId = employee.id,
+                            title = "${employee.name}: تشخيص وحل خطأ في ${call.name}",
+                            detail = "Error: ${outcome.content.take(180)} -> Problem-solving mindset activated",
+                            status = "WARNING"
+                        )
+                        buildString {
+                            appendLine(outcome.content)
+                            appendLine()
+                            appendLine("[PROBLEM-SOLVING PROTOCOL]: Tool execution failed. Think critically to diagnose the root cause: use `web.search` to research technical error details, inspect files via `file.read`/`workspace.read`, or invent/patch code via `file.write` or execute a terminal command via `termux.exec` to solve the problem and complete the task.")
+                        }
+                    }
+                    val wrapped = UntrustedEnvelope.wrap(call.name, outcome.source, toolContentWithGuidance)
                     if (useTextToolResult) {
                         toolResultParts.add(Part.Text(wrapped))
                     } else {
@@ -443,9 +486,22 @@ class AgentTurnLoop(
             }
 
             // Final answer path
+            val (extractedThoughtAtEnd, cleanFinalRaw) = extractThoughtBlock(rawStepText)
+            if (!extractedThoughtAtEnd.isNullOrBlank() && extractedThoughtAtEnd !in accumulatedThoughts) {
+                accumulatedThoughts.add(extractedThoughtAtEnd)
+                operationRecorder?.recordInstant(
+                    category = "THOUGHT",
+                    projectId = project.id,
+                    taskId = task.id,
+                    employeeId = employee.id,
+                    title = "${employee.name} (تفكير نهائي)",
+                    detail = extractedThoughtAtEnd.take(500),
+                    status = "SUCCESS"
+                )
+            }
             val finalAnswer = when (parsedStructured) {
                 is StructuredParseOutcome.FinalAnswer -> parsedStructured.answer
-                else -> extractStructuredFinalAnswer(rawStepText, useStructuredFallback)
+                else -> extractStructuredFinalAnswer(cleanFinalRaw.ifBlank { rawStepText }, useStructuredFallback)
             }
             if (finalAnswer.isBlank()) {
                 return TurnOutcome.Failed("Model produced empty output on step $step.")
@@ -464,7 +520,8 @@ class AgentTurnLoop(
                 stepsTaken = step,
                 totalInTokens = totalIn,
                 totalOutTokens = totalOut,
-                totalCostUsd = totalCost
+                totalCostUsd = totalCost,
+                thoughts = accumulatedThoughts
             )
             if (hermesEnabled) {
                 if (selectedSkills.isNotEmpty()) {
@@ -489,6 +546,15 @@ class AgentTurnLoop(
                     projectLanguage = project.language
                 )
             }
+            rewardManager?.evaluateAndAward(
+                employee = employee,
+                projectId = project.id,
+                taskId = task.id,
+                stepsTaken = step,
+                traceEntries = traceEntries,
+                hasHadFailures = task.reworkCount > 0,
+                generatedDoc = traceEntries.any { it.argumentsJson.contains(".pdf", ignoreCase = true) }
+            )
             turnOpStatus = "SUCCESS"
             turnOpDetail = "Completed in $step step(s), ${traceEntries.size} tool call(s) — ${payload.summary.take(200)}"
             return TurnOutcome.Success(
@@ -800,5 +866,26 @@ class AgentTurnLoop(
                 )
             }
         }
+    }
+
+    internal fun extractThoughtBlock(raw: String): Pair<String?, String> {
+        if (raw.isBlank()) return null to ""
+        val thoughtTagRegex = Regex("(?s)<(thought|thinking|think)>(.*?)</\\1>", RegexOption.IGNORE_CASE)
+        val matches = thoughtTagRegex.findAll(raw).toList()
+        if (matches.isNotEmpty()) {
+            val combinedThought = matches.mapNotNull { it.groupValues[2].trim().takeIf(String::isNotBlank) }.joinToString("\n\n")
+            val cleaned = thoughtTagRegex.replace(raw, "").trim()
+            return (combinedThought.takeIf { it.isNotBlank() }) to cleaned
+        }
+        val openTagRegex = Regex("<(thought|thinking|think)>", RegexOption.IGNORE_CASE)
+        val openMatch = openTagRegex.find(raw)
+        if (openMatch != null) {
+            val thought = raw.substring(openMatch.range.last + 1)
+                .replace(Regex("</(thought|thinking|think)>", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val cleaned = raw.substring(0, openMatch.range.first).trim()
+            return (thought.takeIf { it.isNotBlank() }) to cleaned
+        }
+        return null to raw
     }
 }

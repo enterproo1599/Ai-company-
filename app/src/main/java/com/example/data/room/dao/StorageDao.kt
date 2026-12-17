@@ -94,6 +94,9 @@ interface StorageDao {
     @Query("SELECT COALESCE(SUM(costUsd), 0.0) FROM usage_records")
     fun observeTotalSpendUsd(): Flow<Double>
 
+    @Query("SELECT COALESCE(SUM(inTokens + outTokens), 0) FROM usage_records")
+    fun observeTotalTokens(): Flow<Long>
+
     @Query(
         """
         SELECT projectId AS groupId,

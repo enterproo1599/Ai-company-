@@ -49,13 +49,18 @@ class TermuxBridgeClient(
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private var internalTerminalProvider: (() -> com.example.domain.engine.CommandTerminalEngine)? = null
+
+    fun setInternalTerminalProvider(provider: () -> com.example.domain.engine.CommandTerminalEngine) {
+        internalTerminalProvider = provider
+    }
 
     companion object {
         const val TERMUX_PACKAGE = "com.termux"
         const val TERMUX_SERVICE_ACTION = "com.termux.RUN_COMMAND"
         const val TERMUX_SERVICE_CLASS = "com.termux.app.RunCommandService"
 
-        const val KEY_TERMUX_MODE = "hermes_termux_mode" // TERMUX_INTENT, HTTP_BRIDGE
+        const val KEY_TERMUX_MODE = "hermes_termux_mode" // INTERNAL, TERMUX_INTENT, HTTP_BRIDGE
         const val KEY_BRIDGE_URL = "hermes_bridge_url"
         const val KEY_TERMUX_ALLOWLIST = "hermes_termux_allowlist"
         const val KEY_TERMUX_REQUIRE_APPROVAL = "hermes_termux_require_approval"
@@ -152,11 +157,12 @@ class TermuxBridgeClient(
         employeeName: String,
         command: String,
         workdir: String? = null,
-        bypassApprovalGate: Boolean = false
+        bypassApprovalGate: Boolean = false,
+        modeOverride: String? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             require(command.isNotBlank()) { "Command cannot be empty." }
-            val enabled = database.storageDao().getSetting(RoleScopedToolExecutor.KEY_TERMUX_ENABLED) == "true"
+            val enabled = database.storageDao().getSetting(RoleScopedToolExecutor.KEY_TERMUX_ENABLED) != "false"
             require(enabled) { "Termux / Bridge execution is disabled in Settings." }
 
             ThreatScanner.scanShellCommand(command)?.let { finding ->
@@ -172,15 +178,27 @@ class TermuxBridgeClient(
                 throw SecurityException("Command rejected by ThreatScanner (${finding.patternId}): ${finding.detail}")
             }
 
+            val mode = modeOverride?.takeIf { it.isNotBlank() }
+                ?: database.storageDao().getSetting(KEY_TERMUX_MODE)?.ifBlank { null }
+                ?: "INTERNAL"
+            val effectiveWorkdir = workdir?.takeIf { it.isNotBlank() }
+                ?: database.storageDao().getSetting(KEY_TERMUX_WORKDIR)?.ifBlank { null }
+                ?: DEFAULT_WORKDIR
+
             val allowlistRaw = database.storageDao().getSetting(KEY_TERMUX_ALLOWLIST)?.ifBlank { null } ?: DEFAULT_ALLOWLIST
             val allowedPrefixes = allowlistRaw.split(',').map { it.trim() }.filter { it.isNotBlank() }
             val isAllowlisted = allowedPrefixes.any { prefix ->
                 command.trim().equals(prefix, ignoreCase = false) ||
                     command.trim().startsWith("$prefix ")
             }
-            val requireApproval = database.storageDao().getSetting(KEY_TERMUX_REQUIRE_APPROVAL) != "false"
+            val requireApprovalSetting = database.storageDao().getSetting(KEY_TERMUX_REQUIRE_APPROVAL)
+            val requireApproval = if (mode == "INTERNAL" || mode == "LOCAL") {
+                requireApprovalSetting == "true"
+            } else {
+                requireApprovalSetting != "false"
+            }
 
-            if (!bypassApprovalGate && (requireApproval || !isAllowlisted)) {
+            if (!bypassApprovalGate && (requireApproval || (!isAllowlisted && mode == "TERMUX_INTENT"))) {
                 val approvalId = "appr_tmx_${UUID.randomUUID().toString().take(8)}"
                 val notePayload = "$command${if (!workdir.isNullOrBlank()) " [cwd=$workdir]" else ""} — requested by $employeeName"
                 database.projectDao().upsertApproval(
@@ -207,10 +225,27 @@ class TermuxBridgeClient(
                 return@runCatching "ACCESS_DENIED_PENDING_APPROVAL ($approvalId): Command queued for Chairman approval: $command"
             }
 
-            val mode = database.storageDao().getSetting(KEY_TERMUX_MODE)?.ifBlank { null } ?: "TERMUX_INTENT"
-            val effectiveWorkdir = workdir?.takeIf { it.isNotBlank() }
-                ?: database.storageDao().getSetting(KEY_TERMUX_WORKDIR)?.ifBlank { null }
-                ?: DEFAULT_WORKDIR
+            if (mode == "INTERNAL" || mode == "LOCAL" || (mode == "TERMUX_INTENT" && !isTermuxInstalled())) {
+                val terminal = internalTerminalProvider?.invoke()
+                if (terminal != null) {
+                    val execResult = terminal.execute(
+                        rawCommand = command,
+                        mode = com.example.domain.engine.TerminalMode.LOCAL,
+                        defaultProjectId = projectId,
+                        workdir = effectiveWorkdir
+                    )
+                    operationRecorder?.recordInstant(
+                        category = "TERMUX",
+                        projectId = projectId,
+                        taskId = taskId,
+                        employeeId = employeeId,
+                        title = "Internal Termux Engine: ${command.take(60)}",
+                        detail = execResult.output.take(400),
+                        status = if (execResult.success) "SUCCESS" else "FAILED"
+                    )
+                    return@runCatching execResult.output
+                }
+            }
 
             if (mode == "HTTP_BRIDGE") {
                 val bridgeRes = sendBridgeCommandOverHttp(command, effectiveWorkdir).getOrThrow()

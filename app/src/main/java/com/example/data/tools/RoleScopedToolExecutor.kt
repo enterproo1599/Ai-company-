@@ -131,7 +131,7 @@ class RoleScopedToolExecutor(
             if (mountedFolders.isNotEmpty()) {
                 effectiveNames.addAll(RoleToolCatalog.deviceFileTools)
             }
-            val termuxEnabled = database.storageDao().getSetting(KEY_TERMUX_ENABLED) == "true"
+            val termuxEnabled = database.storageDao().getSetting(KEY_TERMUX_ENABLED) != "false"
             if (termuxEnabled) {
                 effectiveNames.add(RoleToolCatalog.TERMUX_EXEC)
             }

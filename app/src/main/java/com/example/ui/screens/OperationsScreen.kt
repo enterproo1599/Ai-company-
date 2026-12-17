@@ -69,7 +69,7 @@ import java.util.Date
 import java.util.Locale
 
 private val OPERATION_CATEGORIES = listOf(
-    "ALL", "TURN", "TOOL", "SKILL", "MEMORY", "DELEGATION", "MCP", "AUTOMATION", "TERMUX", "BRIDGE", "APPROVAL"
+    "ALL", "THOUGHT", "REWARD", "TURN", "TOOL", "SKILL", "MEMORY", "DELEGATION", "MCP", "AUTOMATION", "TERMUX", "BRIDGE", "APPROVAL"
 )
 
 @Composable
@@ -83,7 +83,8 @@ fun OperationsScreen(
     onClearLog: () -> Unit,
     onOpenSkills: () -> Unit,
     onOpenAutomations: () -> Unit,
-    onAddMemoryEntry: (String, String) -> Unit
+    onAddMemoryEntry: (String, String) -> Unit,
+    onOpenTerminal: () -> Unit = {}
 ) {
     val semantic = LocalSemanticColors.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -180,7 +181,7 @@ fun OperationsScreen(
                                 modifier = Modifier.weight(1f).testTag("ops_open_skills_btn")
                             ) {
                                 Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text("${strings.hermesOpenSkillsBtn} (${uiState.activeSkills.size})", maxLines = 1)
                             }
                             OutlinedButton(
@@ -188,9 +189,17 @@ fun OperationsScreen(
                                 modifier = Modifier.weight(1f).testTag("ops_open_automations_btn")
                             ) {
                                 Icon(Icons.Outlined.Schedule, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text(strings.hermesOpenAutomationsBtn, maxLines = 1)
                             }
+                        }
+                        Button(
+                            onClick = onOpenTerminal,
+                            modifier = Modifier.fillMaxWidth().testTag("ops_open_terminal_btn")
+                        ) {
+                            Icon(Icons.Outlined.Terminal, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.terminalOpenBtn, maxLines = 1)
                         }
 
                         Row(
@@ -459,10 +468,21 @@ private fun OperationEventCard(event: OperationEventEntity) {
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    val cardContainerColor = when (event.category) {
+        "THOUGHT" -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+        "REWARD" -> semantic.healthy.copy(alpha = 0.14f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val categoryBadgeColor = when (event.category) {
+        "THOUGHT" -> MaterialTheme.colorScheme.primaryContainer
+        "REWARD" -> semantic.healthy.copy(alpha = 0.24f)
+        else -> MaterialTheme.colorScheme.secondaryContainer
+    }
+
     Card(
         onClick = { expanded = !expanded },
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = cardContainerColor)
     ) {
         Column(
             modifier = Modifier
@@ -480,11 +500,15 @@ private fun OperationEventCard(event: OperationEventEntity) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        color = categoryBadgeColor,
                         shape = MaterialTheme.shapes.small
                     ) {
                         Text(
-                            text = event.category,
+                            text = when (event.category) {
+                                "THOUGHT" -> "🧠 THOUGHT"
+                                "REWARD" -> "🏆 REWARD"
+                                else -> event.category
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

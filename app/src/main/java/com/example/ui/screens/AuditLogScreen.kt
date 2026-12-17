@@ -179,17 +179,27 @@ fun AuditLogScreen(
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
                             ) {
-                                Column(modifier = Modifier.padding(16.dp)) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        text = strings.totalSpendLabel,
+                                        text = strings.totalTokensLabel,
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
+                                    val tokFormatted = if (uiState.totalTokens >= 1_000) {
+                                        String.format(Locale.US, "%,d (%.1fk Tokens)", uiState.totalTokens, uiState.totalTokens / 1000.0)
+                                    } else {
+                                        "${uiState.totalTokens} Tokens"
+                                    }
                                     Text(
-                                        text = "$" + String.format(Locale.US, "%.4f", uiState.totalSpendUsd),
+                                        text = tokFormatted,
                                         style = MaterialTheme.typography.headlineMedium,
                                         fontFamily = FontFamily.Monospace,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = "${strings.totalSpendLabel}: \$${String.format(Locale.US, "%.4f", uiState.totalSpendUsd)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
                                     )
                                 }
                             }
@@ -302,12 +312,21 @@ private fun UsageGroupSection(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "$" + String.format(Locale.US, "%.4f", row.totalCostUsd),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        val rowToks = row.totalInTokens + row.totalOutTokens
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (rowToks >= 1_000) String.format(Locale.US, "%.1fk tok", rowToks / 1000.0) else "$rowToks tok",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "$" + String.format(Locale.US, "%.4f", row.totalCostUsd),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

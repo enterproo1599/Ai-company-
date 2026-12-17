@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.stateIn
 data class AuditAndUsageUiState(
     val auditLogs: List<AuditLogEntity> = emptyList(),
     val totalSpendUsd: Double = 0.0,
+    val totalTokens: Long = 0L,
     val byProject: List<UsageBreakdownRow> = emptyList(),
     val byProvider: List<UsageBreakdownRow> = emptyList(),
     val byEmployee: List<UsageBreakdownRow> = emptyList(),
@@ -28,6 +29,7 @@ class AuditLogViewModel(
     val uiState: StateFlow<AuditAndUsageUiState> = combine(
         database.storageDao().observeAuditLogs(500),
         database.storageDao().observeTotalSpendUsd(),
+        database.storageDao().observeTotalTokens(),
         database.storageDao().observeUsageByProject(),
         database.storageDao().observeUsageByProvider(),
         database.storageDao().observeUsageByEmployee(),
@@ -38,22 +40,24 @@ class AuditLogViewModel(
         @Suppress("UNCHECKED_CAST")
         val logs = values[0] as List<AuditLogEntity>
         val total = values[1] as Double
+        val totalToks = values[2] as Long
         @Suppress("UNCHECKED_CAST")
-        val byProj = values[2] as List<UsageBreakdownRow>
+        val byProj = values[3] as List<UsageBreakdownRow>
         @Suppress("UNCHECKED_CAST")
-        val byProv = values[3] as List<UsageBreakdownRow>
+        val byProv = values[4] as List<UsageBreakdownRow>
         @Suppress("UNCHECKED_CAST")
-        val byEmp = values[4] as List<UsageBreakdownRow>
+        val byEmp = values[5] as List<UsageBreakdownRow>
         @Suppress("UNCHECKED_CAST")
-        val projects = values[5] as List<com.example.data.room.entity.ProjectEntity>
+        val projects = values[6] as List<com.example.data.room.entity.ProjectEntity>
         @Suppress("UNCHECKED_CAST")
-        val providers = values[6] as List<com.example.data.room.entity.ProviderEntity>
+        val providers = values[7] as List<com.example.data.room.entity.ProviderEntity>
         @Suppress("UNCHECKED_CAST")
-        val employees = values[7] as List<com.example.data.room.entity.EmployeeEntity>
+        val employees = values[8] as List<com.example.data.room.entity.EmployeeEntity>
 
         AuditAndUsageUiState(
             auditLogs = logs,
             totalSpendUsd = total,
+            totalTokens = totalToks,
             byProject = byProj,
             byProvider = byProv,
             byEmployee = byEmp,

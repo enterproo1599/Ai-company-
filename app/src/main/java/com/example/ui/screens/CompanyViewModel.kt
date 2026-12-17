@@ -35,7 +35,9 @@ data class EmployeeWorkloadStats(
     val activeTasks: Int = 0,
     val completedTasks: Int = 0,
     val avgReviewScore: Double? = null,
-    val totalSpendUsd: Double = 0.0
+    val totalSpendUsd: Double = 0.0,
+    val totalTokens: Long = 0L,
+    val rewardProfile: com.example.domain.engine.EmployeeRewardProfile? = null
 )
 
 data class CompanyContentData(
@@ -57,7 +59,7 @@ class CompanyViewModel(
     private val database: AppDatabase? = null
 ) : ViewModel() {
 
-    private val json = Json
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val loadError = MutableStateFlow<String?>(null)
     private val seeded = MutableStateFlow(false)
     private val _events = MutableSharedFlow<String>()
@@ -66,12 +68,16 @@ class CompanyViewModel(
     private val tasksFlow = database?.projectDao()?.observeAllTasks() ?: flowOf(emptyList())
     private val reviewsFlow = database?.collaborationDao()?.observeAllReviews() ?: flowOf(emptyList())
     private val usageByEmpFlow = database?.storageDao()?.observeUsageByEmployee() ?: flowOf(emptyList())
+    private val rewardSettingsFlow = database?.storageDao()?.observeSettingsByPrefix(
+        com.example.domain.engine.EmployeeRewardManager.KEY_PREFIX
+    ) ?: flowOf(emptyList())
 
     private val statsFlow = combine(
         tasksFlow,
         reviewsFlow,
-        usageByEmpFlow
-    ) { tasks: List<TaskEntity>, reviews: List<ReviewEntity>, usageRows: List<UsageBreakdownRow> ->
+        usageByEmpFlow,
+        rewardSettingsFlow
+    ) { tasks, reviews, usageRows, rewardSettings ->
         val taskOwnerById = tasks.mapNotNull { t -> t.ownerId?.let { owner -> t.id to owner } }.toMap()
         val reviewsByOwner = reviews
             .mapNotNull { rev -> taskOwnerById[rev.taskId]?.let { owner -> owner to rev.average } }
@@ -79,11 +85,21 @@ class CompanyViewModel(
         val spendByEmployee = usageRows
             .mapNotNull { row -> row.groupId?.let { empId -> empId to row.totalCostUsd } }
             .toMap()
+        val tokensByEmployee = usageRows
+            .mapNotNull { row -> row.groupId?.let { empId -> empId to (row.totalInTokens + row.totalOutTokens) } }
+            .toMap()
+        val rewardsByEmployee = rewardSettings.mapNotNull { setting ->
+            val empId = setting.key.removePrefix(com.example.domain.engine.EmployeeRewardManager.KEY_PREFIX)
+            val parsed = runCatching {
+                json.decodeFromString<com.example.domain.engine.EmployeeRewardProfile>(setting.value)
+            }.getOrNull()
+            parsed?.let { empId to it }
+        }.toMap()
         val tasksByOwner = tasks
             .mapNotNull { t -> t.ownerId?.let { owner -> owner to t } }
             .groupBy({ it.first }, { it.second })
 
-        val allIds = (tasksByOwner.keys + reviewsByOwner.keys + spendByEmployee.keys).toSet()
+        val allIds = (tasksByOwner.keys + reviewsByOwner.keys + spendByEmployee.keys + rewardsByEmployee.keys).toSet()
         allIds.associateWith { empId ->
             val owned = tasksByOwner[empId].orEmpty()
             val active = owned.count { it.status != TaskStatus.Done }
@@ -91,11 +107,14 @@ class CompanyViewModel(
             val scores = reviewsByOwner[empId].orEmpty()
             val avgScore = if (scores.isNotEmpty()) scores.average() else null
             val spend = spendByEmployee[empId] ?: 0.0
+            val tokens = tokensByEmployee[empId] ?: 0L
             EmployeeWorkloadStats(
                 activeTasks = active,
                 completedTasks = completed,
                 avgReviewScore = avgScore,
-                totalSpendUsd = spend
+                totalSpendUsd = spend,
+                totalTokens = tokens,
+                rewardProfile = rewardsByEmployee[empId]
             )
         }
     }

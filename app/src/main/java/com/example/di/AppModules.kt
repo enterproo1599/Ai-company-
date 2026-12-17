@@ -143,7 +143,11 @@ val domainModule = module {
     single { com.example.domain.engine.HermesMemoryEngine(get(), get(), get()) }
     single { com.example.data.mcp.McpHttpClient(get()) }
     single { com.example.data.mcp.McpToolRegistryAdapter(get(), get(), get(), get()) }
-    single { com.example.data.bridge.TermuxBridgeClient(androidContext(), get(), get(), get(), get()) }
+    single {
+        com.example.data.bridge.TermuxBridgeClient(androidContext(), get(), get(), get(), get()).apply {
+            setInternalTerminalProvider { get<com.example.domain.engine.CommandTerminalEngine>() }
+        }
+    }
     single { com.example.data.bridge.TelegramGatewayClient(get(), get(), get(), get()) }
     single { com.example.data.tools.DeviceFileTools(androidContext(), get()) }
     single {
@@ -171,6 +175,7 @@ val domainModule = module {
     single { RiskBasedReviewEngine(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single<TaskReviewHook> { get<RiskBasedReviewEngine>() }
     single { EscalationManager(get(), get()) }
+    single { com.example.domain.engine.EmployeeRewardManager(get(), get()) }
     single {
         AgentTurnLoop(
             database = get(),
@@ -181,7 +186,8 @@ val domainModule = module {
             toolExecutor = get(),
             skillManager = get(),
             hermesMemoryEngine = get(),
-            operationRecorder = get()
+            operationRecorder = get(),
+            rewardManager = get()
         )
     }
     single { DagScheduler(get(), get(), get(), get(), providerRouter = get()) }
@@ -200,6 +206,7 @@ val domainModule = module {
         )
     }
     single { com.example.service.BackgroundExecutionController(androidContext(), get(), get(), get()) }
+    single { com.example.domain.engine.CommandTerminalEngine(get(), get(), get(), get(), get(), get(), get()) }
     single { com.example.domain.usecases.CompanyPortabilityManager(get(), get(), get()) }
     single { CeoIntakeAgent(get(), get(), get(), get()) }
     single { CooRoutingAgent(get(), get(), get(), get()) }
@@ -223,6 +230,7 @@ val viewModelModule = module {
     viewModel { com.example.ui.screens.OperationsViewModel(get(), get(), get(), get(), get()) }
     viewModel { com.example.ui.screens.SkillsViewModel(get()) }
     viewModel { com.example.ui.screens.AutomationsViewModel(get(), get()) }
+    viewModel { com.example.ui.screens.TerminalViewModel(get(), get(), get()) }
 }
 
 val appModules = listOf(

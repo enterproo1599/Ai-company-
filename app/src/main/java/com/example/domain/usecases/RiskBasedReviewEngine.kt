@@ -30,6 +30,9 @@ import com.example.domain.models.TaskStatus
 import com.example.domain.repository.OrganizationRepository
 import com.example.domain.repository.ProviderRepository
 import com.example.domain.statemachine.TaskStateMachine
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -156,17 +159,24 @@ class RiskBasedReviewEngine(
         val failedDetails = mutableListOf<String>()
         val verifiedLessons = mutableListOf<String>()
 
-        for (tier in tiers) {
-            val reviewer = selectReviewerForTier(tier, task, allEmployees, activeEmployees)
-            val outcome = executeSingleReview(
-                project = project,
-                task = task,
-                tier = tier,
-                reviewer = reviewer,
-                handbook = handbook,
-                passAvg = passAvg,
-                passMin = passMin
-            )
+        val tierOutcomes = coroutineScope {
+            tiers.map { tier ->
+                async {
+                    val reviewer = selectReviewerForTier(tier, task, allEmployees, activeEmployees)
+                    tier to executeSingleReview(
+                        project = project,
+                        task = task,
+                        tier = tier,
+                        reviewer = reviewer,
+                        handbook = handbook,
+                        passAvg = passAvg,
+                        passMin = passMin
+                    )
+                }
+            }.awaitAll()
+        }
+
+        for ((tier, outcome) in tierOutcomes) {
             if (outcome.isFailure) {
                 val errMsg = outcome.exceptionOrNull()?.message ?: "Review execution failed for ${tier.name}"
                 escalationManager.escalateBlockedTask(

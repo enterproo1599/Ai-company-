@@ -209,19 +209,23 @@ class ProjectRepositoryImpl(
         language: String,
         attachments: List<PendingAttachment>
     ): Result<String> = runCatching {
-        val dailyCap = database.storageDao()
-            .getSetting(com.example.domain.engine.AgentTurnLoop.KEY_DAILY_SPEND_CAP_USD)
-            ?.toDoubleOrNull()?.coerceAtLeast(0.05)
-            ?: com.example.domain.engine.AgentTurnLoop.DEFAULT_DAILY_SPEND_CAP_USD
-        val cal = java.util.Calendar.getInstance().apply {
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
-            set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0)
-            set(java.util.Calendar.MILLISECOND, 0)
-        }
-        val dailySpend = database.storageDao().getSpendSinceUsd(cal.timeInMillis)
-        require(dailySpend < dailyCap) {
-            "Daily spend cap ($${String.format(java.util.Locale.US, "%.2f", dailyCap)}) reached ($${String.format(java.util.Locale.US, "%.4f", dailySpend)} spent today). Raise Daily Cap in Settings to start new projects."
+        val budgetCapsEnabled = database.storageDao()
+            .getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_BUDGET_CAPS_ENABLED) != "false"
+        if (budgetCapsEnabled) {
+            val dailyCap = database.storageDao()
+                .getSetting(com.example.domain.engine.AgentTurnLoop.KEY_DAILY_SPEND_CAP_USD)
+                ?.toDoubleOrNull()?.coerceAtLeast(0.05)
+                ?: com.example.domain.engine.AgentTurnLoop.DEFAULT_DAILY_SPEND_CAP_USD
+            val cal = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val dailySpend = database.storageDao().getSpendSinceUsd(cal.timeInMillis)
+            require(dailySpend < dailyCap) {
+                "Daily spend cap ($${String.format(java.util.Locale.US, "%.2f", dailyCap)}) reached ($${String.format(java.util.Locale.US, "%.4f", dailySpend)} spent today). Raise Daily Cap or disable Budget Caps in Settings to start new projects."
+            }
         }
 
         val projectId = createProject(rawRequest, language, attachments).getOrThrow()

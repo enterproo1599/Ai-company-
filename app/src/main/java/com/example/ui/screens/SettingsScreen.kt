@@ -133,7 +133,8 @@ fun SettingsScreen(
     onTestTermuxBridge: () -> Unit = {},
     onSaveTelegramSettings: (Boolean, String, String?) -> Unit = { _, _, _ -> },
     onTestTelegram: () -> Unit = {},
-    onPollTelegram: () -> Unit = {}
+    onPollTelegram: () -> Unit = {},
+    onOpenTerminal: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(events) {
@@ -212,6 +213,14 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                SummaryPill(
+                                    label = strings.totalTokensLabel,
+                                    value = if (dashboardState.totalTokens >= 1_000) {
+                                        String.format(Locale.US, "%.1fk", dashboardState.totalTokens / 1000.0)
+                                    } else {
+                                        "${dashboardState.totalTokens}"
+                                    }
+                                )
                                 SummaryPill(
                                     label = strings.totalSpendLabel,
                                     value = "$" + String.format(Locale.US, "%.4f", dashboardState.totalSpendUsd)
@@ -352,7 +361,8 @@ fun SettingsScreen(
                         onSaveTelegramSettings = onSaveTelegramSettings,
                         onTestTelegram = onTestTelegram,
                         onPollTelegram = onPollTelegram,
-                        onShowMessage = onShowSettingsMessage
+                        onShowMessage = onShowSettingsMessage,
+                        onOpenTerminal = onOpenTerminal
                     )
 
                     // Language & RTL Selector

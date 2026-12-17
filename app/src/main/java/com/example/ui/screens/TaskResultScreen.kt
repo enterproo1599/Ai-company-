@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -164,8 +165,9 @@ fun TaskResultScreen(
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 MetricChip("Model: ${payload.modelUsed}" + if (payload.usedFallback) " (fallback)" else "")
                                 MetricChip("Steps: ${payload.stepsTaken}")
-                                MetricChip("Tokens: ${payload.totalInTokens}/${payload.totalOutTokens}")
-                                MetricChip("Cost: \$${String.format(Locale.US, "%.4f", payload.totalCostUsd)}")
+                                MetricChip("التكلفة: ${payload.formattedTokens()} Tokens")
+                                MetricChip("Tokens: ${payload.totalInTokens} In / ${payload.totalOutTokens} Out")
+                                MetricChip("USD: \$${String.format(Locale.US, "%.4f", payload.totalCostUsd)}")
                             }
                         }
                         if (!task.blockedReason.isNullOrBlank()) {
@@ -191,6 +193,56 @@ fun TaskResultScreen(
                                 modifier = Modifier.testTag("task_result_unblock_btn")
                             ) {
                                 Text(strings.taskUnblockRetryBtn)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Hermes Brain Reasoning & Employee Planning Thoughts
+            if (payload != null && payload.thoughts.isNotEmpty()) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("task_result_thoughts_card")
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Psychology,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "تفكير وتخطيط الموظف (Hermes Brain Reasoning)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            payload.thoughts.forEachIndexed { idx, thought ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "خطوة التفكير #${idx + 1}:",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                        Text(
+                                            text = thought,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -318,6 +370,20 @@ fun TaskResultScreen(
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (!trace.thought.isNullOrBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                                    shape = MaterialTheme.shapes.extraSmall,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "تفكير الموظف: ${trace.thought}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(6.dp)
+                                    )
+                                }
+                            }
                             if (trace.outputPreview.isNotBlank()) {
                                 Text(
                                     text = trace.outputPreview,

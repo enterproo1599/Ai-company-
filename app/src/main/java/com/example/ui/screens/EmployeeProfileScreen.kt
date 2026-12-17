@@ -258,11 +258,80 @@ fun EmployeeProfileScreen(
                                 Text(text = strings.workloadAvgScoreLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                                val tokText = if (stats.totalTokens >= 1_000) {
+                                    String.format(Locale.US, "%.1fk", stats.totalTokens / 1000.0)
+                                } else {
+                                    "${stats.totalTokens}"
+                                }
                                 Text(
-                                    text = "$${String.format(Locale.US, "%.3f", stats.totalSpendUsd)}",
-                                    style = MaterialTheme.typography.titleMedium
+                                    text = tokText,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                Text(text = strings.workloadTotalSpendLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(text = strings.totalTokensLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+
+                // Rewards & Motivation Card
+                val rewards = stats.rewardProfile
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("employee_rewards_card")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "🏆 الجوائز والتحفيز (المستوى ${rewards?.level ?: 1})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = MaterialTheme.shapes.small
+                            ) {
+                                Text(
+                                    text = "${rewards?.totalXp ?: 0} XP",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "الرتبة: ${rewards?.rankTitle ?: "Junior Specialist"}",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        if (rewards == null || rewards.badges.isEmpty()) {
+                            Text(
+                                text = "ينتظر أول وسام: أنجز المهام بسرعة أو حلّ الأعطال لكسب النقاط والأوسمة!",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                rewards.badges.forEach { badge ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = MaterialTheme.shapes.small
+                                    ) {
+                                        Text(
+                                            text = "${badge.iconEmoji} ${badge.titleAr} (+${badge.xpBonus} XP)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

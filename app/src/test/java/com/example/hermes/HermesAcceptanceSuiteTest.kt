@@ -27,13 +27,16 @@ import com.example.data.tools.WebReaderTool
 import com.example.data.tools.WebSearchTool
 import com.example.data.tools.WorkspaceManager
 import com.example.domain.engine.AgentTurnLoop
+import com.example.domain.engine.CommandTerminalEngine
 import com.example.domain.engine.ContinuousLearningEngine
 import com.example.domain.engine.DagScheduler
 import com.example.domain.engine.DelegationToolExtension
 import com.example.domain.engine.HermesMemoryEngine
 import com.example.domain.engine.OperationEventRecorder
 import com.example.domain.engine.SkillManager
+import com.example.domain.engine.TerminalMode
 import com.example.domain.engine.TurnOutcome
+import com.example.ui.screens.TerminalViewModel
 import com.example.domain.models.ApprovalKind
 import com.example.domain.models.ApprovalStatus
 import com.example.domain.models.MessageScope
@@ -53,6 +56,7 @@ import com.example.ui.screens.OperationsViewModel
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -426,7 +430,7 @@ class HermesAcceptanceSuiteTest {
             .addInterceptor { chain ->
                 val cur = activeChildren.incrementAndGet()
                 maxConcurrent.updateAndGet { prev -> maxOf(prev, cur) }
-                Thread.sleep(350)
+                Thread.sleep(600)
                 activeChildren.decrementAndGet()
                 val reply = """{"choices":[{"message":{"role":"assistant","content":"Subtask research verified and complete."}}],"usage":{"prompt_tokens":40,"completion_tokens":20}}"""
                 Response.Builder()
@@ -499,7 +503,7 @@ class HermesAcceptanceSuiteTest {
         assertTrue("Delegation wave should succeed: ${res.content}", res.success)
         assertTrue(res.content.contains("3/3 succeeded"))
         assertTrue("Expected concurrent execution (>=2), observed ${maxConcurrent.get()}", maxConcurrent.get() >= 2)
-        assertTrue("Expected parallel timing faster than 3*350=1050ms, took ${elapsedMs}ms", elapsedMs < 950L)
+        assertTrue("Expected parallel timing faster than 3*600=1800ms, took ${elapsedMs}ms", elapsedMs < 1450L)
 
         val ops = operationRecorder.observeOperations(50).first()
         assertTrue(ops.any { it.category == "DELEGATION" && it.status == "SUCCESS" })
@@ -752,6 +756,97 @@ class HermesAcceptanceSuiteTest {
             assertTrue(blockedSend.isFailure)
             val opsTg = operationRecorder.observeOperations(50).first()
             assertTrue(opsTg.any { it.category == "BRIDGE" && it.status == "WARNING" && it.title.contains("Blocked unknown Telegram sender") })
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun acceptanceJ_commandTerminalExecutesLocalSafBridgeAndBlocksThreats() = runBlocking {
+        orgRepo.ensureSeeded()
+        val deviceTools = DeviceFileTools(context, db)
+        val safDir = File(workspaceDir, "phone_shared_mock").apply { mkdirs() }
+        File(safDir, "notes.txt").writeText("Cairo Termux Note Verified")
+        deviceTools.mountFolder(android.net.Uri.fromFile(safDir), label = "PhoneDocs", readOnly = false)
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/v1/tools/terminal") { ex ->
+            val req = ex.requestBody.readBytes().decodeToString()
+            val out = "stdout: bridge ok -> $req".toByteArray()
+            ex.sendResponseHeaders(200, out.size.toLong())
+            ex.responseBody.use { it.write(out) }
+        }
+        server.start()
+
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            db.storageDao().putSetting(SettingEntity(RoleScopedToolExecutor.KEY_TERMUX_ENABLED, "true"))
+            db.storageDao().putSetting(SettingEntity(TermuxBridgeClient.KEY_BRIDGE_URL, baseUrl))
+
+            val termuxClient = TermuxBridgeClient(context, db, vault, OkHttpClient(), operationRecorder)
+            val engine = CommandTerminalEngine(
+                database = db,
+                workspaceManager = workspaceManager,
+                deviceFileTools = deviceTools,
+                termuxBridgeClient = termuxClient,
+                hermesMemoryEngine = hermesMemory,
+                skillManager = skillManager,
+                operationRecorder = operationRecorder
+            )
+
+            // 1. LOCAL help, SAF ls device, cat device:..., and workspace write/cat
+            val helpRes = engine.execute("help", TerminalMode.LOCAL)
+            assertTrue(helpRes.success)
+            assertTrue(helpRes.output.contains("LOCAL Commands"))
+
+            val lsSaf = engine.execute("ls device", TerminalMode.LOCAL)
+            assertTrue(lsSaf.success)
+            assertTrue(lsSaf.output.contains("notes.txt"))
+
+            val catSaf = engine.execute("cat device:PhoneDocs/notes.txt", TerminalMode.LOCAL)
+            assertTrue(catSaf.success)
+            assertTrue(catSaf.output.contains("Cairo Termux Note Verified"))
+
+            val writeWs = engine.execute("write _terminal/readme.txt hello-cli", TerminalMode.LOCAL)
+            assertTrue(writeWs.success)
+            val catWs = engine.execute("cat _terminal/readme.txt", TerminalMode.LOCAL)
+            assertTrue(catWs.success)
+            assertEquals("hello-cli", catWs.output)
+
+            // 2. ThreatScanner blocks dangerous shell command
+            val blocked = engine.execute("rm -rf /", TerminalMode.HTTP_BRIDGE)
+            assertFalse(blocked.success)
+            assertTrue(blocked.output.contains("BLOCKED by ThreatScanner"))
+
+            // 3. HTTP_BRIDGE executes command and returns real stdout
+            val vm = TerminalViewModel(db, engine, termuxClient)
+            val collectedStates = CopyOnWriteArrayList<com.example.ui.screens.TerminalUiState>()
+            val collectorJob = launch(Dispatchers.Unconfined) {
+                vm.uiState.collect { collectedStates.add(it) }
+            }
+            try {
+                vm.selectMode(TerminalMode.HTTP_BRIDGE)
+                vm.runCommand("python3 --version")
+
+                val deadline = System.currentTimeMillis() + 3_000L
+                while (System.currentTimeMillis() < deadline) {
+                    Shadows.shadowOf(Looper.getMainLooper()).idle()
+                    if (collectedStates.lastOrNull()?.entries?.isNotEmpty() == true) break
+                    kotlinx.coroutines.delay(25)
+                }
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+                val entries = collectedStates.last().entries
+                assertEquals(1, entries.size)
+                assertTrue(entries.first().success)
+                assertTrue(entries.first().output.contains("stdout: bridge ok"))
+            } finally {
+                collectorJob.cancel()
+            }
+
+            val ops = operationRecorder.observeOperations(50).first()
+            assertTrue(ops.any { it.category == "TERMUX" && it.title.contains("Bridge executed: python3 --version") })
+            assertTrue(ops.any { it.category == "TOOL" && it.title.contains("Terminal [LOCAL]: cat device:PhoneDocs/notes.txt") })
         } finally {
             server.stop(0)
         }
