@@ -76,7 +76,9 @@ class DagScheduler(
     private val escalationManager: EscalationManager,
     private val taskReviewHook: TaskReviewHook = NoOpTaskReviewHook(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val providerRouter: ProviderRouter? = null
+    private val providerRouter: ProviderRouter? = null,
+    private val workspaceManager: com.example.data.tools.WorkspaceManager? = null,
+    private val finalDeliveryCoordinator: com.example.domain.usecases.FinalDeliveryCoordinator? = null
 ) {
     companion object {
         const val KEY_CONCURRENT_TASKS = "limit_concurrent_tasks"
@@ -85,28 +87,35 @@ class DagScheduler(
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val backgroundScope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val projectJobs = mutableMapOf<String, Job>()
-    private val jobMutex = Mutex()
+    private val projectJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
     private val splitTxMutex = Mutex()
 
     fun launchProjectExecution(projectId: String): Job {
-        val job = backgroundScope.launch {
-            runProjectUntilSettled(projectId)
-        }
-        backgroundScope.launch {
-            jobMutex.withLock {
-                projectJobs[projectId]?.cancel()
-                projectJobs[projectId] = job
+        val job = backgroundScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                runProjectUntilSettled(projectId)
+            } finally {
+                val curJob = kotlin.coroutines.coroutineContext[Job]
+                if (curJob != null) {
+                    projectJobs.remove(projectId, curJob)
+                }
             }
         }
+        projectJobs.put(projectId, job)?.cancel()
+        job.start()
         return job
     }
 
     suspend fun cancelProjectExecutionJob(projectId: String) {
-        jobMutex.withLock {
-            projectJobs.remove(projectId)?.cancel()
+        val job = projectJobs.remove(projectId) ?: return
+        job.cancel()
+        if (kotlin.coroutines.coroutineContext[Job] !== job) {
+            job.join()
         }
     }
+
+    fun isProjectExecutionActive(projectId: String): Boolean =
+        projectJobs[projectId]?.isActive == true
 
     /**
      * Ported from NousResearch/hermes-agent tools/delegate_task_tool.py (e84079c395):
@@ -224,11 +233,22 @@ class DagScheduler(
         val wakeSignal = Channel<Unit>(Channel.CONFLATED)
 
         val runningTaskIds = mutableSetOf<String>()
+        val runningWorkers = mutableMapOf<String, Pair<Job, Long>>()
         val runningMutex = Mutex()
         val healingMutex = Mutex()
         val healingAttempts = mutableMapOf<String, Int>()
         val failedRoutesByTask = mutableMapOf<String, MutableSet<ModelRoute>>()
         var recoveredCount = 0
+
+        val watchdogOverrideMs = database.storageDao()
+            .getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_WATCHDOG_TIMEOUT_MS)
+            ?.toLongOrNull()?.takeIf { it > 0L }
+        val watchdogMinutes = database.storageDao()
+            .getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_WATCHDOG_TIMEOUT_MINUTES)
+            ?.toIntOrNull()?.coerceIn(1, 120)
+            ?: com.example.domain.models.CompanyLimitsConfig.DEFAULT_WATCHDOG_TIMEOUT_MINUTES
+        val watchdogTimeoutMs = watchdogOverrideMs ?: (watchdogMinutes * 60_000L)
+        val pollIntervalMs = minOf(maxOf(watchdogTimeoutMs / 3L, 50L), 10_000L)
 
         // Recover any orphaned InProgress tasks left behind by process death
         val startupTasks = database.projectDao().getTasksForProject(projectId)
@@ -253,8 +273,43 @@ class DagScheduler(
                     // Wait for active workers to finish or exit if none running
                     val activeCount = runningMutex.withLock { runningTaskIds.size }
                     if (activeCount == 0) break
-                    wakeSignal.receive()
+                    kotlinx.coroutines.withTimeoutOrNull(pollIntervalMs) { wakeSignal.receive() }
                     continue
+                }
+
+                // Watchdog: cancel & recover any hung active task exceeding configured timeout
+                val nowCheck = System.currentTimeMillis()
+                val timedOutWorkers = runningMutex.withLock {
+                    runningWorkers.entries
+                        .filter { (_, pair) -> (nowCheck - pair.second) >= watchdogTimeoutMs }
+                        .map { (id, pair) -> id to pair.first }
+                }
+                for ((stuckTaskId, stuckJob) in timedOutWorkers) {
+                    stuckJob.cancel(CancellationException("Watchdog timeout exceeded (${watchdogTimeoutMs}ms)"))
+                    runCatching { stuckJob.join() }
+                    val stuckTask = database.projectDao().getTask(stuckTaskId)
+                    if (stuckTask != null && (stuckTask.status == TaskStatus.InProgress || stuckTask.status == TaskStatus.Rework)) {
+                        val timeoutSec = (watchdogTimeoutMs / 1000L).coerceAtLeast(1L)
+                        val reason = "Watchdog timeout after ${timeoutSec}s waiting on '${stuckTask.title}'"
+                        database.storageDao().insertAuditLog(
+                            AuditLogEntity(
+                                id = UUID.randomUUID().toString(),
+                                actor = "watchdog",
+                                action = "WATCHDOG_TIMEOUT",
+                                detail = reason,
+                                createdAt = System.currentTimeMillis()
+                            )
+                        )
+                        handleTaskFailureWithSelfHealing(
+                            project = proj,
+                            task = stuckTask,
+                            reason = reason,
+                            reworkMax = reworkMax,
+                            healingMutex = healingMutex,
+                            healingAttempts = healingAttempts,
+                            failedRoutesByTask = failedRoutesByTask
+                        )
+                    }
                 }
 
                 val allTasks = database.projectDao().getTasksForProject(projectId)
@@ -300,10 +355,11 @@ class DagScheduler(
                         updated
                     }
 
+                    val startedAt = System.currentTimeMillis()
                     runningMutex.withLock { runningTaskIds.add(taskToRun.id) }
                     launchedAny = true
 
-                    launch(ioDispatcher) {
+                    val workerJob = launch(ioDispatcher) {
                         try {
                             executeSingleTask(
                                 project = proj,
@@ -314,23 +370,44 @@ class DagScheduler(
                                 failedRoutesByTask = failedRoutesByTask
                             )
                         } finally {
-                            runningMutex.withLock { runningTaskIds.remove(taskToRun.id) }
+                            runningMutex.withLock {
+                                runningTaskIds.remove(taskToRun.id)
+                                runningWorkers.remove(taskToRun.id)
+                            }
                             semaphore.release()
                             wakeSignal.trySend(Unit)
+                        }
+                    }
+                    runningMutex.withLock {
+                        if (taskToRun.id in runningTaskIds && workerJob.isActive) {
+                            runningWorkers[taskToRun.id] = workerJob to startedAt
                         }
                     }
                 }
 
                 val activeCount = runningMutex.withLock { runningTaskIds.size }
                 if (activeCount == 0 && !launchedAny) {
-                    // No active workers and nothing runnable right now -> settled
-                    break
+                    val recheckTasks = database.projectDao().getTasksForProject(projectId)
+                    val recheckDeps = database.projectDao().getDependenciesForProject(projectId).groupBy { it.taskId }
+                    val recheckStatus = recheckTasks.associate { it.id to it.status }
+                    val stillActive = runningMutex.withLock { runningTaskIds.size }
+                    val hasNewlyReady = recheckTasks.any {
+                        (it.status == TaskStatus.InProgress) || isTaskRunnable(it, recheckDeps, recheckStatus, reworkMax)
+                    }
+                    if (stillActive == 0 && !hasNewlyReady) {
+                        // No active workers and nothing runnable right now -> settled
+                        break
+                    }
+                    continue
                 }
 
-                // Wait for at least one worker completion before re-evaluating DAG
-                wakeSignal.receive()
+                // Wait for worker completion or watchdog check interval before re-evaluating DAG
+                kotlinx.coroutines.withTimeoutOrNull(pollIntervalMs) { wakeSignal.receive() }
             }
         }
+
+        // Enforce No-Stall Invariant on settled EXECUTING projects
+        finalizeSettledProjectIfNeeded(projectId)
 
         val finalProj = database.projectDao().getProject(projectId) ?: initialProject
         val finalTasks = database.projectDao().getTasksForProject(projectId)
@@ -343,6 +420,93 @@ class DagScheduler(
             blockedCount = finalTasks.count { it.status == TaskStatus.Blocked },
             pendingBacklogCount = finalTasks.count { it.status == TaskStatus.Backlog }
         )
+    }
+
+    private suspend fun finalizeSettledProjectIfNeeded(projectId: String) {
+        val proj = database.projectDao().getProject(projectId) ?: return
+        if (proj.status != ProjectStatus.EXECUTING) return
+        val tasks = database.projectDao().getTasksForProject(projectId)
+        if (tasks.isEmpty()) return
+
+        if (tasks.all { it.status == TaskStatus.Done }) {
+            finalDeliveryCoordinator?.checkAndRunFinalQa(projectId)
+            return
+        }
+
+        val hasPendingWork = tasks.any {
+            it.status == TaskStatus.InProgress ||
+                it.status == TaskStatus.InReview ||
+                it.status == TaskStatus.Rework
+        }
+        val blockedTasks = tasks.filter { it.status == TaskStatus.Blocked }
+        if (!hasPendingWork && blockedTasks.isNotEmpty()) {
+            val doneTasks = tasks.filter { it.status == TaskStatus.Done }
+            val backlogTasks = tasks.filter { it.status == TaskStatus.Backlog }
+            val reportMarkdown = buildString {
+                appendLine("# Execution Failure Report — ${proj.title}")
+                appendLine()
+                appendLine("- **Project ID**: `${proj.id}`")
+                appendLine("- **Completed Tasks**: ${doneTasks.size}/${tasks.size}")
+                appendLine("- **Blocked Tasks**: ${blockedTasks.size}")
+                appendLine("- **Unreached Downstream Tasks**: ${backlogTasks.size}")
+                appendLine()
+                appendLine("## Blocked Task Root Causes")
+                blockedTasks.forEach { t ->
+                    appendLine("- **${t.title}** (`${t.id}`): ${t.blockedReason ?: "Unknown failure"}")
+                }
+                if (backlogTasks.isNotEmpty()) {
+                    appendLine()
+                    appendLine("## Downstream Tasks Not Executed")
+                    backlogTasks.forEach { t ->
+                        appendLine("- **${t.title}** (`${t.id}`)")
+                    }
+                }
+                if (doneTasks.isNotEmpty()) {
+                    appendLine()
+                    appendLine("## Partial Completed Outputs")
+                    doneTasks.forEach { t ->
+                        appendLine("- **${t.title}** (`${t.id}`): Done")
+                    }
+                }
+            }.trim()
+
+            workspaceManager?.writeFile(
+                projectId = projectId,
+                taskId = blockedTasks.first().id,
+                relativePath = "FAILURE_REPORT.md",
+                mime = "text/markdown",
+                bytes = reportMarkdown.toByteArray(Charsets.UTF_8),
+                createdBy = "scheduler",
+                validateOutput = false
+            )
+
+            val failedStatus = ProjectStateMachine.requireTransition(proj.status, ProjectStatus.FAILED_WITH_REPORT)
+            val now = System.currentTimeMillis()
+            val summaryMsg = "Project '${proj.title}' stopped with ${blockedTasks.size} blocked task(s) " +
+                "(${doneTasks.size}/${tasks.size} completed). Root cause: ${blockedTasks.first().blockedReason ?: "See Failure Report"}."
+            database.withTransaction {
+                database.projectDao().upsertProject(proj.copy(status = failedStatus))
+                database.collaborationDao().insertMessage(
+                    MessageEntity(
+                        id = UUID.randomUUID().toString(),
+                        scope = MessageScope.OPS,
+                        scopeId = projectId,
+                        authorId = "scheduler",
+                        content = "$summaryMsg Saved FAILURE_REPORT.md.",
+                        createdAt = now
+                    )
+                )
+                database.storageDao().insertAuditLog(
+                    AuditLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        actor = "scheduler",
+                        action = "PROJECT_FAILED_WITH_REPORT",
+                        detail = summaryMsg,
+                        createdAt = now
+                    )
+                )
+            }
+        }
     }
 
     private suspend fun executeSingleTask(
@@ -613,11 +777,12 @@ class DagScheduler(
             }
         }
 
-        // Tier 3: Dynamic DAG Split into 2 focused sequential sub-tasks (attempt >= 3)
+        // Tier 3: Dynamic DAG Split into 2 focused sequential sub-tasks (attempt >= 3), or escalate subtasks
         if (!task.id.contains("_sub_")) {
             splitTaskDynamically(project, task, reason, inProgressStatus)
             return
         }
+        escalationManager.escalateBlockedTask(project.id, task, reason)
     }
 
     private suspend fun findAlternateRoute(

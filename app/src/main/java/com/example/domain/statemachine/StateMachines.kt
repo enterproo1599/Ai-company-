@@ -42,11 +42,12 @@ object ProjectStateMachine {
         ProjectStatus.ROUTING to setOf(ProjectStatus.PLANNING),
         ProjectStatus.PLANNING to setOf(ProjectStatus.AWAITING_APPROVAL, ProjectStatus.EXECUTING),
         ProjectStatus.AWAITING_APPROVAL to setOf(ProjectStatus.EXECUTING, ProjectStatus.PLANNING),
-        ProjectStatus.EXECUTING to setOf(ProjectStatus.PAUSED, ProjectStatus.FINAL_REVIEW),
-        ProjectStatus.PAUSED to setOf(ProjectStatus.EXECUTING),
-        ProjectStatus.FINAL_REVIEW to setOf(ProjectStatus.AWAITING_SIGNOFF, ProjectStatus.EXECUTING),
+        ProjectStatus.EXECUTING to setOf(ProjectStatus.PAUSED, ProjectStatus.FINAL_REVIEW, ProjectStatus.FAILED_WITH_REPORT),
+        ProjectStatus.PAUSED to setOf(ProjectStatus.EXECUTING, ProjectStatus.FAILED_WITH_REPORT),
+        ProjectStatus.FINAL_REVIEW to setOf(ProjectStatus.AWAITING_SIGNOFF, ProjectStatus.EXECUTING, ProjectStatus.FAILED_WITH_REPORT),
         ProjectStatus.AWAITING_SIGNOFF to setOf(ProjectStatus.DELIVERED, ProjectStatus.FINAL_REVIEW),
         ProjectStatus.DELIVERED to setOf(ProjectStatus.ARCHIVED),
+        ProjectStatus.FAILED_WITH_REPORT to setOf(ProjectStatus.EXECUTING, ProjectStatus.ARCHIVED),
         ProjectStatus.ARCHIVED to emptySet(),
         ProjectStatus.STOPPED to emptySet(),
         ProjectStatus.FAILED to emptySet()
@@ -54,7 +55,7 @@ object ProjectStateMachine {
 
     fun canTransition(from: ProjectStatus, to: ProjectStatus): Boolean {
         if (from in terminalStates) return false
-        if (to == ProjectStatus.STOPPED || to == ProjectStatus.FAILED) return true
+        if (to == ProjectStatus.STOPPED || to == ProjectStatus.FAILED || to == ProjectStatus.FAILED_WITH_REPORT) return true
         return to in allowedMap[from].orEmpty()
     }
 

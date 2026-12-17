@@ -142,6 +142,7 @@ fun DeliveryScreen(
                                 color = when (project.status) {
                                     ProjectStatus.DELIVERED, ProjectStatus.ARCHIVED -> semantic.healthy
                                     ProjectStatus.AWAITING_SIGNOFF -> MaterialTheme.colorScheme.primary
+                                    ProjectStatus.FAILED, ProjectStatus.FAILED_WITH_REPORT -> semantic.danger
                                     else -> semantic.warning
                                 },
                                 shape = MaterialTheme.shapes.small
@@ -157,6 +158,7 @@ fun DeliveryScreen(
                             text = when (project.status) {
                                 ProjectStatus.AWAITING_SIGNOFF -> strings.awaitingSignOffBanner
                                 ProjectStatus.DELIVERED, ProjectStatus.ARCHIVED -> strings.deliveredBanner
+                                ProjectStatus.FAILED_WITH_REPORT -> "Execution stopped with a failure report (FAILURE_REPORT.md). Review blockers or open files below."
                                 else -> project.request
                             },
                             style = MaterialTheme.typography.bodySmall,

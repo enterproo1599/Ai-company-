@@ -137,6 +137,9 @@ fun AiCompanyShell(
     onSaveProvider: (String?, ProviderType, String, String, String?, Boolean, String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteProvider: (String) -> Unit = {},
     onToggleProviderEnabled: (String, Boolean) -> Unit = { _, _ -> },
+    onAddProviderKey: (String, String, String) -> Unit = { _, _, _ -> },
+    onToggleProviderKey: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onDeleteProviderKey: (String, String) -> Unit = { _, _ -> },
     onTestConnection: (String) -> Unit = {},
     onFetchModels: (String) -> Unit = {},
     onSaveModel: (String, String, ProviderCapabilities, Double, Double) -> Unit = { _, _, _, _, _ -> },
@@ -902,7 +905,10 @@ fun AiCompanyShell(
                                 onSaveTelegramSettings = onSaveTelegramSettings,
                                 onTestTelegram = onTestTelegram,
                                 onPollTelegram = onPollTelegram,
-                                onOpenTerminal = { navController.navigate(AppDestination.Terminal) }
+                                onOpenTerminal = { navController.navigate(AppDestination.Terminal) },
+                                onAddProviderKey = onAddProviderKey,
+                                onToggleProviderKey = onToggleProviderKey,
+                                onDeleteProviderKey = onDeleteProviderKey
                             )
                         }
                         composable<AppDestination.AuditLog> {

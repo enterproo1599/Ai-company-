@@ -87,7 +87,8 @@ private data class EncryptedVaultBundle(
 @Serializable
 private data class KeyBundlePayload(
     val keys: Map<String, String> = emptyMap(),
-    val enabledProviderIds: List<String> = emptyList()
+    val enabledProviderIds: List<String> = emptyList(),
+    val keyPools: Map<String, String> = emptyMap()
 )
 
 @Serializable
@@ -382,6 +383,9 @@ class CompanyPortabilityManager(
             val lower = key.lowercase()
             return SECRET_KEY_MARKERS.any { lower.contains(it) }
         }
+
+        fun isExcludedPoolMetadataKey(key: String): Boolean =
+            key.lowercase().startsWith(com.example.data.security.KeyPoolManager.KEY_POOL_PREFIX)
     }
 
     suspend fun exportToZip(
@@ -411,8 +415,10 @@ class CompanyPortabilityManager(
             val audits = database.storageDao().getAllAuditLogs()
             val allSettings = database.storageDao().getAllSettings()
 
-            val safeSettings = allSettings.filterNot { isSecretSettingKey(it.key) }
-            val excludedSecrets = allSettings.size - safeSettings.size
+            val excludedSecrets = allSettings.count { isSecretSettingKey(it.key) }
+            val safeSettings = allSettings.filterNot {
+                isSecretSettingKey(it.key) || isExcludedPoolMetadataKey(it.key)
+            }
 
             val payload = CompanyBackupPayload(
                 exportedAt = System.currentTimeMillis(),
@@ -500,10 +506,23 @@ class CompanyPortabilityManager(
             var exportedKeysCount = 0
             if (cleanPassphrase != null && keyVault != null) {
                 val keysMap = linkedMapOf<String, String>()
+                val poolManager = com.example.data.security.KeyPoolManager(keyVault, database.storageDao())
+                val poolsJsonMap = linkedMapOf<String, String>()
                 providers.forEach { p ->
                     val k = keyVault.getKey(p.keyAlias)
                     if (!k.isNullOrBlank()) {
                         keysMap[p.keyAlias] = k
+                    }
+                    poolManager.getPool(p.id, p.keyAlias).forEach { entry ->
+                        val poolSecret = keyVault.getKey(entry.alias)
+                        if (!poolSecret.isNullOrBlank()) {
+                            keysMap[entry.alias] = poolSecret
+                        }
+                    }
+                    val poolSetting = database.storageDao()
+                        .getSetting("${com.example.data.security.KeyPoolManager.KEY_POOL_PREFIX}${p.id}")
+                    if (!poolSetting.isNullOrBlank()) {
+                        poolsJsonMap[p.id] = poolSetting
                     }
                 }
                 val searchKey = keyVault.getKey(WebSearchTool.SEARCH_KEY_ALIAS)
@@ -513,7 +532,8 @@ class CompanyPortabilityManager(
                 exportedKeysCount = keysMap.size
                 val bundlePayload = KeyBundlePayload(
                     keys = keysMap,
-                    enabledProviderIds = providers.filter { it.enabled }.map { it.id }
+                    enabledProviderIds = providers.filter { it.enabled }.map { it.id },
+                    keyPools = poolsJsonMap
                 )
                 encryptedBundleJson = encryptKeyBundle(bundlePayload, cleanPassphrase)
             } else {
@@ -783,7 +803,9 @@ class CompanyPortabilityManager(
                 payload.auditLogs.forEach {
                     database.storageDao().insertAuditLog(AuditLogEntity(it.id, it.actor, it.action, it.detail, it.createdAt))
                 }
-                payload.settings.filterNot { isSecretSettingKey(it.key) }.forEach {
+                payload.settings.filterNot {
+                    isSecretSettingKey(it.key) || isExcludedPoolMetadataKey(it.key)
+                }.forEach {
                     database.storageDao().putSetting(SettingEntity(it.key, it.value))
                 }
                 database.storageDao().insertAuditLog(
@@ -803,6 +825,16 @@ class CompanyPortabilityManager(
                     if (plainKey.isNotBlank()) {
                         keyVault.saveKey(alias, plainKey)
                         restoredKeys++
+                    }
+                }
+                decryptedKeysBundle.keyPools.forEach { (provId, poolJson) ->
+                    if (poolJson.isNotBlank()) {
+                        database.storageDao().putSetting(
+                            SettingEntity(
+                                "${com.example.data.security.KeyPoolManager.KEY_POOL_PREFIX}$provId",
+                                poolJson
+                            )
+                        )
                     }
                 }
             }

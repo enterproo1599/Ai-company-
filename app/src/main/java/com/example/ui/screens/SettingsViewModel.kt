@@ -258,6 +258,28 @@ class SettingsViewModel(
         viewModelScope.launch { providerRepository.toggleProviderEnabled(providerId, enabled) }
     }
 
+    fun addProviderKey(providerId: String, label: String, plainApiKey: String) {
+        viewModelScope.launch {
+            val result = providerRepository.addProviderKey(providerId, label, plainApiKey)
+            result.onSuccess { entry ->
+                _events.emit("Added key '${entry.label}' (${entry.maskedPreview})")
+            }.onFailure { ex ->
+                _events.emit(ex.message ?: "Failed to add API key")
+            }
+        }
+    }
+
+    fun toggleProviderKey(providerId: String, keyId: String, enabled: Boolean) {
+        viewModelScope.launch { providerRepository.toggleProviderKey(providerId, keyId, enabled) }
+    }
+
+    fun deleteProviderKey(providerId: String, keyId: String) {
+        viewModelScope.launch {
+            providerRepository.deleteProviderKey(providerId, keyId)
+            _events.emit("Removed key from pool.")
+        }
+    }
+
     fun testConnection(providerId: String) {
         viewModelScope.launch {
             val result = providerRepository.testConnection(providerId)

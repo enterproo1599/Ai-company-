@@ -382,6 +382,45 @@ fun RoutingScreen(
                     }
                 }
 
+                // Routing Audit Log Card
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (language == AppLanguage.AR) "سجل أحداث التوجيه والتحويل" else "Routing & Failover Audit Log",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        if (uiState.recentRoutingAuditLogs.isEmpty()) {
+                            Text(
+                                text = if (language == AppLanguage.AR) "لا توجد أحداث توجيه أو تدوير مفاتيح مسجلة بعد." else "No route switches, key rotations, or failovers recorded yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            uiState.recentRoutingAuditLogs.forEach { entry ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = entry.action,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = entry.detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(16.dp))
             }
         }

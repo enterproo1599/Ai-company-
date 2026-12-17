@@ -3,6 +3,7 @@ package com.example.domain.repository
 import com.example.data.providers.LlmProvider
 import com.example.data.room.entity.ModelInfoEntity
 import com.example.data.room.entity.ProviderEntity
+import com.example.data.security.ProviderKeyEntry
 import com.example.data.security.UrlValidationStatus
 import com.example.domain.models.ProviderCapabilities
 import com.example.domain.models.ProviderType
@@ -35,7 +36,8 @@ data class ProviderWithDetails(
     val maskedKey: String?,
     val urlStatus: UrlValidationStatus,
     val health: ProviderHealthInfo,
-    val models: List<ModelWithCapabilities>
+    val models: List<ModelWithCapabilities>,
+    val keyPool: List<ProviderKeyEntry> = emptyList()
 )
 
 data class ModelSelection(
@@ -61,6 +63,11 @@ interface ProviderRepository {
 
     suspend fun deleteProvider(providerId: String)
     suspend fun toggleProviderEnabled(providerId: String, enabled: Boolean)
+    suspend fun addProviderKey(providerId: String, label: String, plainApiKey: String): Result<ProviderKeyEntry> {
+        return Result.failure(UnsupportedOperationException("Not implemented"))
+    }
+    suspend fun toggleProviderKey(providerId: String, keyId: String, enabled: Boolean) {}
+    suspend fun deleteProviderKey(providerId: String, keyId: String) {}
     suspend fun testConnection(providerId: String): Result<String>
     suspend fun fetchModels(providerId: String): Result<List<ModelWithCapabilities>>
     suspend fun saveModel(
@@ -80,6 +87,12 @@ interface ProviderRepository {
     ): Result<ModelWithCapabilities>
 
     suspend fun getProviderAdapter(providerId: String, modelId: String? = null): LlmProvider?
+    suspend fun reportProviderKeyFailure(
+        providerId: String,
+        errorClass: com.example.data.providers.LlmErrorClass,
+        retryAfterMs: Long? = null
+    ): Boolean = false
+    suspend fun recordRoutingAudit(action: String, detail: String) {}
     suspend fun recordUsage(
         employeeId: String?,
         projectId: String?,

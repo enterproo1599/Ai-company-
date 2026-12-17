@@ -72,7 +72,7 @@ class AgentTurnLoop(
         const val KEY_DAILY_SPEND_CAP_USD = "limit_daily_spend_usd"
         const val KEY_COMPANY_PAUSED = "company_paused"
         const val KEY_PROJECT_PAUSED_PREFIX = "project_paused_"
-        const val DEFAULT_MAX_STEPS = 8
+        const val DEFAULT_MAX_STEPS = 16
         const val DEFAULT_PER_EMPLOYEE_CAP_USD = 5.00
         const val DEFAULT_PER_TASK_CAP_USD = 3.00
         const val DEFAULT_DAILY_SPEND_CAP_USD = 25.00
@@ -210,6 +210,7 @@ class AgentTurnLoop(
         var totalCost = 0.0
         var lastModelUsed = primaryRoute.modelId
         var usedAnyFallback = false
+        val downgradedToolRoutes = mutableSetOf<ModelRoute>()
         var validationRepairCount = 0
         var turnOpStatus = "FAILED"
         var turnOpDetail = "Turn interrupted"
@@ -223,6 +224,25 @@ class AgentTurnLoop(
                 turnOpDetail = "Execution paused by Chairman."
                 return TurnOutcome.Paused("Execution paused by Chairman.", forBudget = false)
             }
+
+            // Re-resolve routes before each step so mid-run switches (top-bar chip / slash commands) take effect cleanly
+            val stepRoutes = modelResolver.resolveForContext(
+                employeeId = employee.id,
+                projectId = project.id,
+                taskId = task.id,
+                departmentId = employee.departmentId,
+                requireTools = allowedTools.isNotEmpty()
+            ).takeIf { it.primary != null || it.fallback != null } ?: routes
+            val stepPrimaryRoute = stepRoutes.primary ?: stepRoutes.fallback!!
+            val liveProviders = providerRepository.observeProviders().first()
+            val stepModelMeta = liveProviders
+                .firstOrNull { it.provider.id == stepPrimaryRoute.providerId }
+                ?.models
+                ?.firstOrNull { it.entity.modelId == stepPrimaryRoute.modelId }
+            val stepContextWindow = stepModelMeta?.capabilities?.contextWindow ?: contextWindow
+            val stepSupportsTools = (stepModelMeta?.capabilities?.toolCalling ?: supportsToolCalling) &&
+                stepPrimaryRoute !in downgradedToolRoutes
+            val stepUseStructuredFallback = allowedTools.isNotEmpty() && !stepSupportsTools
 
             // Enforce daily, project, per-task, and per-employee budget caps unless disabled in Settings
             val budgetCapsEnabled = database.storageDao().getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_BUDGET_CAPS_ENABLED) != "false"
@@ -260,7 +280,7 @@ class AgentTurnLoop(
 
             // History compaction when conversation grows long
             if (history.size > 6) {
-                compactHistoryInPlace(history, routes)
+                compactHistoryInPlace(history, stepRoutes)
             }
 
             val assembled = PromptAssembler.assemble(
@@ -272,10 +292,10 @@ class AgentTurnLoop(
                     currentTaskAndCriteria = taskAndCriteria,
                     dependencyOutputs = depOutputs,
                     allowedTools = allowedTools,
-                    includeOutputTemplate = !useStructuredFallback,
-                    useStructuredToolFallback = useStructuredFallback,
+                    includeOutputTemplate = !stepUseStructuredFallback,
+                    useStructuredToolFallback = stepUseStructuredFallback,
                     replyLanguageHint = project.language,
-                    contextWindowTokens = contextWindow,
+                    contextWindowTokens = stepContextWindow,
                     historyMessages = history,
                     relevantSkills = selectedSkills,
                     hermesMemorySnapshot = memorySnapshot,
@@ -293,16 +313,16 @@ class AgentTurnLoop(
             var stepOutTokens = 0
             var stepCost = 0.0
             var stepError: String? = null
-            var activeRouteForStep = primaryRoute
+            var activeRouteForStep = stepPrimaryRoute
 
             fallbackExecutor.execute(
-                routes = routes,
+                routes = stepRoutes,
                 requestFactory = { route ->
                     LlmRequest(
                         model = route.modelId,
                         messages = requestMessages,
-                        tools = if (useStructuredFallback) emptyList() else allowedTools,
-                        temperature = routes.temperature
+                        tools = if (stepUseStructuredFallback) emptyList() else allowedTools,
+                        temperature = stepRoutes.temperature
                     )
                 },
                 onRouteActivated = { route, fallbackUsed ->
@@ -331,9 +351,29 @@ class AgentTurnLoop(
             }
 
             if (stepInTokens > 0 || stepOutTokens > 0 || stepCost > 0.0) {
+                val effectiveStepCost = if (stepCost > 0.0) {
+                    stepCost
+                } else {
+                    val activeProv = liveProviders.firstOrNull { it.provider.id == activeRouteForStep.providerId }?.provider
+                    val activeModel = liveProviders.firstOrNull { it.provider.id == activeRouteForStep.providerId }
+                        ?.models?.firstOrNull { it.entity.modelId == activeRouteForStep.modelId }?.entity
+                    val pricing = com.example.data.providers.ModelPricingCatalog.resolveDefaults(
+                        baseUrl = activeProv?.baseUrl.orEmpty(),
+                        modelId = activeRouteForStep.modelId,
+                        requestedInPrice = activeModel?.inputPricePer1M ?: 0.0,
+                        requestedOutPrice = activeModel?.outputPricePer1M ?: 0.0,
+                        requestedCaps = stepModelMeta?.capabilities ?: com.example.domain.models.ProviderCapabilities()
+                    )
+                    com.example.data.providers.ModelPricingCatalog.estimateCostUsd(
+                        inTokens = stepInTokens,
+                        outTokens = stepOutTokens,
+                        inPricePer1M = pricing.inputPricePer1M,
+                        outPricePer1M = pricing.outputPricePer1M
+                    )
+                }
                 totalIn += stepInTokens
                 totalOut += stepOutTokens
-                totalCost += stepCost
+                totalCost += effectiveStepCost
                 providerRepository.recordUsage(
                     employeeId = employee.id,
                     projectId = project.id,
@@ -341,7 +381,7 @@ class AgentTurnLoop(
                     model = activeRouteForStep.modelId,
                     inTokens = stepInTokens,
                     outTokens = stepOutTokens,
-                    costUsd = stepCost
+                    costUsd = effectiveStepCost
                 )
                 val updatedTotalProjSpend = database.storageDao().getProjectSpendUsd(project.id)
                 val currentProj = database.projectDao().getProject(project.id)
@@ -353,8 +393,9 @@ class AgentTurnLoop(
             val rawStepText = textBuffer.toString().trim()
             if (stepError != null && rawStepText.isEmpty() && emittedToolCalls.isEmpty()) {
                 // Auto-downgrade toolCalling capability when native tool parameter is rejected by endpoint/model
-                if (!useStructuredFallback && allowedTools.isNotEmpty() && isNativeToolUnsupportedError(stepError!!)) {
+                if (!stepUseStructuredFallback && allowedTools.isNotEmpty() && isNativeToolUnsupportedError(stepError!!)) {
                     autoDowngradeToolCapability(activeRouteForStep, stepError!!)
+                    downgradedToolRoutes.add(activeRouteForStep)
                     supportsToolCalling = false
                     useStructuredFallback = true
                     usedAnyFallback = true
@@ -431,7 +472,7 @@ class AgentTurnLoop(
                 history.add(ChatMessage(MessageRole.ASSISTANT, assistantParts))
 
                 val toolResultParts = mutableListOf<Part>()
-                val useTextToolResult = useStructuredFallback || emittedToolCalls.isEmpty()
+                val useTextToolResult = stepUseStructuredFallback || emittedToolCalls.isEmpty()
                 for (call in resolvedCalls) {
                     val startMs = System.currentTimeMillis()
                     val outcome = toolExecutor.executeTool(project.id, task.id, employee, call)

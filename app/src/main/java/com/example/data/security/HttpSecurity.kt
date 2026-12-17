@@ -85,7 +85,7 @@ class CleartextPolicyInterceptor : Interceptor {
 }
 
 object RedactingHttpLogger {
-    private val secretTokenRegex = Regex("""(sk-[A-Za-z0-9_\-]{8,}|AIza[A-Za-z0-9_\-]{12,}|Bearer\s+\S+)""")
+    private val secretTokenRegex = Regex("""(sk-[A-Za-z0-9_\-]{8,}|AIza[A-Za-z0-9_\-]{12,}|nvapi-[A-Za-z0-9_\-]{8,}|Bearer\s+\S+)""")
 
     fun sanitize(message: String): String =
         secretTokenRegex.replace(message, "[REDACTED]")

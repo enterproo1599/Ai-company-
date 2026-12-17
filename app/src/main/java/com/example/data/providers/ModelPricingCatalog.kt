@@ -12,12 +12,18 @@ data class ResolvedPricingDefaults(
 
 /**
  * Provides safe, bounded USD/1M token sanitization and catalog fallbacks
- * so missing, NaN, or wildly mistyped prices never corrupt usage tracking or budget gates.
+ * so missing, NaN, unknown cloud models, or wildly mistyped prices never corrupt usage tracking or budget gates.
+ * Section 3.4: Unknown cloud models always receive a non-zero editable default price (3.00 / 15.00 USD per 1M)
+ * with pricingVerified = false ("Estimated").
  */
 object ModelPricingCatalog {
 
     const val MAX_PRICE_PER_1M_USD = 500.0
     const val MAX_SINGLE_CALL_COST_USD = 1_000.0
+    const val DEFAULT_FALLBACK_IN_PRICE_PER_1M = 3.00
+    const val DEFAULT_FALLBACK_OUT_PRICE_PER_1M = 15.00
+    const val KEY_DEFAULT_FALLBACK_IN_PRICE_1M = "pricing_fallback_in_per_1m"
+    const val KEY_DEFAULT_FALLBACK_OUT_PRICE_1M = "pricing_fallback_out_per_1m"
 
     private val knownRatesPer1M: List<Pair<String, Pair<Double, Double>>> = listOf(
         "gpt-4o-mini" to (0.15 to 0.60),
@@ -47,12 +53,32 @@ object ModelPricingCatalog {
         return costUsd.coerceAtMost(MAX_SINGLE_CALL_COST_USD)
     }
 
+    fun estimateCostUsd(
+        inTokens: Int,
+        outTokens: Int,
+        inPricePer1M: Double,
+        outPricePer1M: Double
+    ): Double {
+        val safeInTokens = inTokens.coerceAtLeast(0).toDouble()
+        val safeOutTokens = outTokens.coerceAtLeast(0).toDouble()
+        val raw = (safeInTokens / 1_000_000.0) * sanitizePricePer1M(inPricePer1M) +
+            (safeOutTokens / 1_000_000.0) * sanitizePricePer1M(outPricePer1M)
+        return sanitizeCostUsd(raw)
+    }
+
+    fun isLocalHostUrl(baseUrl: String): Boolean {
+        val host = baseUrl.trim().toHttpUrlOrNull()?.host ?: return false
+        return ProviderUrlValidator.isLoopbackOrPrivateHost(host)
+    }
+
     fun resolveDefaults(
         baseUrl: String,
         modelId: String,
         requestedInPrice: Double,
         requestedOutPrice: Double,
-        requestedCaps: ProviderCapabilities
+        requestedCaps: ProviderCapabilities,
+        fallbackInPricePer1M: Double = DEFAULT_FALLBACK_IN_PRICE_PER_1M,
+        fallbackOutPricePer1M: Double = DEFAULT_FALLBACK_OUT_PRICE_PER_1M
     ): ResolvedPricingDefaults {
         val safeIn = sanitizePricePer1M(requestedInPrice)
         val safeOut = sanitizePricePer1M(requestedOutPrice)
@@ -72,8 +98,7 @@ object ModelPricingCatalog {
         }
 
         // Local/LAN hosts (Ollama, LM Studio, Self-hosted NIM) are zero-cost on-prem
-        val host = baseUrl.trim().toHttpUrlOrNull()?.host
-        if (host != null && ProviderUrlValidator.isLoopbackOrPrivateHost(host)) {
+        if (isLocalHostUrl(baseUrl)) {
             return ResolvedPricingDefaults(0.0, 0.0, pricingVerified = true)
         }
 
@@ -88,9 +113,12 @@ object ModelPricingCatalog {
             )
         }
 
+        // Any remaining unknown cloud model MUST NOT cost zero: assign editable non-zero defaults
+        val safeFallbackIn = sanitizePricePer1M(fallbackInPricePer1M).takeIf { it > 0.0 } ?: DEFAULT_FALLBACK_IN_PRICE_PER_1M
+        val safeFallbackOut = sanitizePricePer1M(fallbackOutPricePer1M).takeIf { it > 0.0 } ?: DEFAULT_FALLBACK_OUT_PRICE_PER_1M
         return ResolvedPricingDefaults(
-            inputPricePer1M = 0.0,
-            outputPricePer1M = 0.0,
+            inputPricePer1M = safeFallbackIn,
+            outputPricePer1M = safeFallbackOut,
             pricingVerified = false
         )
     }

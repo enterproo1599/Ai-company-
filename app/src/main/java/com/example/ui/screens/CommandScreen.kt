@@ -355,10 +355,10 @@ fun CommandScreen(
                             ) {
                                 Text(text = activeProj.title, style = MaterialTheme.typography.titleMedium)
                                 Surface(
-                                    color = if (activeProj.status != ProjectStatus.CLARIFYING && activeProj.status != ProjectStatus.FAILED) {
-                                        semantic.healthy
-                                    } else {
-                                        semantic.warning
+                                    color = when (activeProj.status) {
+                                        ProjectStatus.FAILED, ProjectStatus.FAILED_WITH_REPORT -> semantic.danger
+                                        ProjectStatus.CLARIFYING, ProjectStatus.AWAITING_APPROVAL, ProjectStatus.PAUSED -> semantic.warning
+                                        else -> semantic.healthy
                                     },
                                     shape = MaterialTheme.shapes.small
                                 ) {

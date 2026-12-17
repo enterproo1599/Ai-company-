@@ -555,7 +555,8 @@ class ProviderRouter(
             val p = details.provider
             val hasCredentials = details.hasKey ||
                 details.urlStatus == UrlValidationStatus.LOCAL_CLEARTEXT_WARNING ||
-                p.type == ProviderType.OPENAI_COMPAT
+                p.type == ProviderType.OPENAI_COMPAT ||
+                p.type == ProviderType.LOCAL
             p.enabled && p.type != ProviderType.VIDEO_ENDPOINT && hasCredentials
         }
 
@@ -571,25 +572,31 @@ class ProviderRouter(
             val isLocal = details.urlStatus == UrlValidationStatus.LOCAL_CLEARTEXT_WARNING
             val credBonus = if (details.hasKey || isLocal) 500.0 else 0.0
 
-            val modelEntries = if (details.models.isNotEmpty()) {
-                details.models.map {
-                    Triple(
-                        it.entity.modelId,
-                        it.capabilities,
-                        ModelPricingCatalog.sanitizePricePer1M(it.entity.inputPricePer1M) +
-                            ModelPricingCatalog.sanitizePricePer1M(it.entity.outputPricePer1M)
-                    )
-                }
-            } else {
-                listOfNotNull(
-                    defaultRoute?.takeIf { it.providerId == prov.id }?.modelId,
-                    utilityRoute?.takeIf { it.providerId == prov.id }?.modelId,
-                    empPrimary?.takeIf { it.providerId == prov.id }?.modelId,
-                    empFallback?.takeIf { it.providerId == prov.id }?.modelId
-                ).distinct().map { id ->
+            val explicitModelsForProvider = listOfNotNull(
+                taskOverride?.takeIf { it.providerId == prov.id }?.modelId,
+                projectOverride?.takeIf { it.providerId == prov.id }?.modelId,
+                deptOverride?.takeIf { it.providerId == prov.id }?.modelId,
+                empPrimary?.takeIf { it.providerId == prov.id }?.modelId,
+                empFallback?.takeIf { it.providerId == prov.id }?.modelId,
+                defaultRoute?.takeIf { it.providerId == prov.id }?.modelId,
+                utilityRoute?.takeIf { it.providerId == prov.id }?.modelId
+            ).distinct()
+
+            val cachedEntries = details.models.map {
+                Triple(
+                    it.entity.modelId,
+                    it.capabilities,
+                    ModelPricingCatalog.sanitizePricePer1M(it.entity.inputPricePer1M) +
+                        ModelPricingCatalog.sanitizePricePer1M(it.entity.outputPricePer1M)
+                )
+            }
+            val cachedIds = cachedEntries.map { it.first }.toSet()
+            val missingOverrideEntries = explicitModelsForProvider
+                .filter { it !in cachedIds }
+                .map { id ->
                     Triple(id, com.example.domain.models.ProviderCapabilities(), 0.0)
                 }
-            }
+            val modelEntries = cachedEntries + missingOverrideEntries
 
             for ((modelId, caps, priceSum) in modelEntries) {
                 val route = ModelRoute(prov.id, modelId)

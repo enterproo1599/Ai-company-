@@ -166,11 +166,15 @@ fun ProjectsTabScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Surface(
-                                color = if (proj.planLocked) semantic.healthy else semantic.warning,
+                                color = when {
+                                    proj.status == ProjectStatus.FAILED || proj.status == ProjectStatus.FAILED_WITH_REPORT -> semantic.danger
+                                    proj.planLocked -> semantic.healthy
+                                    else -> semantic.warning
+                                },
                                 shape = MaterialTheme.shapes.small
                             ) {
                                 Text(
-                                    text = if (proj.planLocked) strings.planLockedBadge else proj.status.name,
+                                    text = if (proj.planLocked && proj.status == ProjectStatus.EXECUTING) strings.planLockedBadge else proj.status.name,
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
@@ -326,7 +330,8 @@ fun ProjectsTabScreen(
                                     if (proj.status == ProjectStatus.FINAL_REVIEW ||
                                         proj.status == ProjectStatus.AWAITING_SIGNOFF ||
                                         proj.status == ProjectStatus.DELIVERED ||
-                                        proj.status == ProjectStatus.ARCHIVED
+                                        proj.status == ProjectStatus.ARCHIVED ||
+                                        proj.status == ProjectStatus.FAILED_WITH_REPORT
                                     ) {
                                         Button(
                                             onClick = { onOpenDelivery(proj.id) },

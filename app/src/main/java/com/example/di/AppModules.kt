@@ -92,7 +92,8 @@ val networkModule = module {
 val repositoryModule = module {
     single<SettingsRepository> { SettingsRepositoryImpl(get()) }
     single { com.example.data.providers.CapabilityProbeService() }
-    single<ProviderRepository> { ProviderRepositoryImpl(get(), get(), get(), get(), get(), get()) }
+    single { com.example.data.security.KeyPoolManager(get(), get()) }
+    single<ProviderRepository> { ProviderRepositoryImpl(get(), get(), get(), get(), get(), get(), get()) }
     single<OrganizationRepository> { OrganizationRepositoryImpl(get(), get(), get()) }
     single<ProjectRepository> { ProjectRepositoryImpl(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }
@@ -190,7 +191,17 @@ val domainModule = module {
             rewardManager = get()
         )
     }
-    single { DagScheduler(get(), get(), get(), get(), providerRouter = get()) }
+    single {
+        DagScheduler(
+            database = get(),
+            agentTurnLoop = get(),
+            escalationManager = get(),
+            taskReviewHook = get(),
+            providerRouter = get(),
+            workspaceManager = get(),
+            finalDeliveryCoordinator = get()
+        )
+    }
     single { com.example.domain.engine.DelegationToolExtension({ get<DagScheduler>() }, get(), get()) }
     single {
         com.example.service.AutomationScheduler(
@@ -226,7 +237,7 @@ val viewModelModule = module {
     viewModel { MeetingsViewModel(get(), get(), get(), get()) }
     viewModel { com.example.ui.screens.FilesViewModel(get(), get(), get()) }
     viewModel { com.example.ui.screens.AuditLogViewModel(get()) }
-    viewModel { com.example.ui.screens.RoutingViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { com.example.ui.screens.RoutingViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { com.example.ui.screens.OperationsViewModel(get(), get(), get(), get(), get()) }
     viewModel { com.example.ui.screens.SkillsViewModel(get()) }
     viewModel { com.example.ui.screens.AutomationsViewModel(get(), get()) }

@@ -41,7 +41,11 @@ class RoutingSlashCommandHandler(
         return trimmed.equals("/model", ignoreCase = true) ||
             trimmed.startsWith("/model ", ignoreCase = true) ||
             trimmed.equals("/switch", ignoreCase = true) ||
-            trimmed.startsWith("/switch ", ignoreCase = true)
+            trimmed.startsWith("/switch ", ignoreCase = true) ||
+            trimmed.equals("/profile", ignoreCase = true) ||
+            trimmed.startsWith("/profile ", ignoreCase = true) ||
+            trimmed.equals("/route", ignoreCase = true) ||
+            trimmed.startsWith("/route ", ignoreCase = true)
     }
 
     suspend fun handleIfCommand(
@@ -63,7 +67,16 @@ class RoutingSlashCommandHandler(
 
         return when (cmd) {
             "/model" -> handleModelCommand(args, providers, context, activeEmployeeId, onPlaygroundRouteSelected)
-            "/switch" -> handleSwitchCommand(args, providers, activeProjectId)
+            "/switch", "/route" -> handleSwitchCommand(args, providers, activeProjectId)
+            "/profile" -> {
+                val target = args.firstOrNull()
+                if (target.isNullOrBlank()) {
+                    val active = providerRouter.getRoutingProfile()
+                    SlashCommandOutcome.Handled("Active routing profile: ${active.labelEn} (${active.id}). Use /profile <balanced|quality|cost|local>")
+                } else {
+                    handleSwitchCommand(listOf("profile", target), providers, activeProjectId)
+                }
+            }
             else -> SlashCommandOutcome.NotACommand
         }
     }

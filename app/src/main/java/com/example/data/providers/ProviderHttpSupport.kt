@@ -64,16 +64,15 @@ internal object ProviderHttpSupport {
                     retryAfter = response.header("Retry-After")
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        throw HttpStatusException(
-                            response.code,
-                            buildHttpErrorMessage(response.code, body.take(400), null)
-                        )
+                        val msg = buildHttpErrorMessage(response.code, body.take(400), null)
+                        val parsedRetryAfterMs = RetryPolicy.parseRetryAfterMs(retryAfter)
+                        throw HttpStatusException(response.code, msg, parsedRetryAfterMs)
                     }
                     body
                 }
             }
             if (callResult.isSuccess) return callResult
-            val retryable = code != null && RetryPolicy.isRetryableStatus(code!!)
+            val retryable = RetryPolicy.shouldRetryInline(code, retryAfter, retryConfig)
             if (!retryable || attempt >= retryConfig.maxRetries) {
                 return callResult
             }
@@ -130,21 +129,26 @@ internal object ProviderHttpSupport {
                             return
                         }
                         val code = response?.code
-                        if (code != null && RetryPolicy.isRetryableStatus(code) && attempt < retryConfig.maxRetries) {
+                        val rawRetryAfter = response?.header("Retry-After")
+                        val parsedRetryAfterMs = RetryPolicy.parseRetryAfterMs(rawRetryAfter)
+                        if (RetryPolicy.shouldRetryInline(code, rawRetryAfter, retryConfig) && attempt < retryConfig.maxRetries) {
                             shouldRetry = true
-                            retryAfterHeader = response.header("Retry-After")
-                            response.close()
+                            retryAfterHeader = rawRetryAfter
+                            response?.close()
                             doneSignal.complete(Unit)
                             return
                         }
                         val bodySnippet = runCatching { response?.body?.string()?.take(400) }.getOrNull()
                         response?.close()
                         val msg = buildHttpErrorMessage(code, bodySnippet, t)
+                        val classified = LlmErrorClassifier.classify(code, msg, parsedRetryAfterMs)
                         scope.trySend(
                             StreamEvent.Error(
                                 message = msg,
                                 code = code,
-                                retryable = code != null && RetryPolicy.isRetryableStatus(code)
+                                retryable = classified.retryable,
+                                retryAfterMs = parsedRetryAfterMs,
+                                errorClass = classified.errorClass
                             )
                         )
                         doneSignal.complete(Unit)
@@ -185,5 +189,9 @@ internal object ProviderHttpSupport {
         return if (detail.isNullOrBlank()) base else "$base — $detail"
     }
 
-    class HttpStatusException(val code: Int, message: String) : IllegalStateException(message)
+    class HttpStatusException(
+        val code: Int,
+        message: String,
+        val retryAfterMs: Long? = null
+    ) : IllegalStateException(message)
 }

@@ -39,7 +39,8 @@ data class RoutingUiState(
     val activeEmployees: List<EmployeeEntity> = emptyList(),
     val projects: List<ProjectEntity> = emptyList(),
     val loadSnapshots: Map<String, ProviderLoadSnapshot> = emptyMap(),
-    val undoAction: UndoRouteAction? = null
+    val undoAction: UndoRouteAction? = null,
+    val recentRoutingAuditLogs: List<com.example.data.room.entity.AuditLogEntity> = emptyList()
 )
 
 class RoutingViewModel(
@@ -48,7 +49,8 @@ class RoutingViewModel(
     organizationRepository: OrganizationRepository,
     projectRepository: ProjectRepository,
     private val circuitBreaker: ProviderCircuitBreaker,
-    private val rateLimiter: ProviderRateLimiter
+    private val rateLimiter: ProviderRateLimiter,
+    private val storageDao: com.example.data.room.dao.StorageDao? = null
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<RoutingBannerEvent>()
@@ -60,44 +62,55 @@ class RoutingViewModel(
         }
     }
 
-    val uiState: StateFlow<RoutingUiState> = combine(
-        providerRouter.observeLiveSnapshot(),
-        providerRepository.observeProviders(),
-        organizationRepository.observeDepartments(),
-        organizationRepository.observeEmployees(),
-        projectRepository.observeProjects(),
-        rateLimiter.observeLoadSnapshots(),
-        providerRouter.undoAction
-    ) { arr ->
-        @Suppress("UNCHECKED_CAST")
-        val snap = arr[0] as LiveRouteSnapshot
-        @Suppress("UNCHECKED_CAST")
-        val providers = arr[1] as List<ProviderWithDetails>
-        @Suppress("UNCHECKED_CAST")
-        val depts = arr[2] as List<DepartmentEntity>
-        @Suppress("UNCHECKED_CAST")
-        val employees = arr[3] as List<EmployeeEntity>
-        @Suppress("UNCHECKED_CAST")
-        val projects = arr[4] as List<ProjectEntity>
-        @Suppress("UNCHECKED_CAST")
-        val loads = arr[5] as Map<String, ProviderLoadSnapshot>
-        val undo = arr[6] as UndoRouteAction?
+    private val routingAuditFlow = storageDao?.observeAuditLogs(100)
+        ?: kotlinx.coroutines.flow.flowOf(emptyList())
 
+    val uiState: StateFlow<RoutingUiState> = combine(
+        combine(
+            providerRouter.observeLiveSnapshot(),
+            providerRepository.observeProviders(),
+            organizationRepository.observeDepartments(),
+            organizationRepository.observeEmployees(),
+            projectRepository.observeProjects()
+        ) { snap, providers, depts, employees, projects ->
+            RoutingBaseBundle(snap, providers, depts, employees, projects)
+        },
+        rateLimiter.observeLoadSnapshots(),
+        providerRouter.undoAction,
+        routingAuditFlow
+    ) { base, loads, undo, auditLogs ->
+        val filteredLogs = auditLogs.filter { log ->
+            log.actor == "router" ||
+                log.action.startsWith("ROUTE_") ||
+                log.action.startsWith("ROUTING_") ||
+                log.action.startsWith("KEY_") ||
+                log.action.startsWith("CIRCUIT_") ||
+                log.action.startsWith("RATE_LIMIT")
+        }.take(25)
         RoutingUiState(
-            liveSnapshot = snap,
-            enabledLlmProviders = providers.filter {
+            liveSnapshot = base.snap,
+            enabledLlmProviders = base.providers.filter {
                 it.provider.enabled && it.provider.type != ProviderType.VIDEO_ENDPOINT
             },
-            departments = depts,
-            activeEmployees = employees.filter { it.status == EmployeeStatus.ACTIVE },
-            projects = projects,
+            departments = base.depts,
+            activeEmployees = base.employees.filter { it.status == EmployeeStatus.ACTIVE },
+            projects = base.projects,
             loadSnapshots = loads,
-            undoAction = undo
+            undoAction = undo,
+            recentRoutingAuditLogs = filteredLogs
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = RoutingUiState()
+    )
+
+    private data class RoutingBaseBundle(
+        val snap: LiveRouteSnapshot,
+        val providers: List<ProviderWithDetails>,
+        val depts: List<DepartmentEntity>,
+        val employees: List<EmployeeEntity>,
+        val projects: List<ProjectEntity>
     )
 
     fun setRoutingProfile(profile: RoutingProfile) {

@@ -8,7 +8,8 @@ data class ProviderPreset(
     val defaultBaseUrl: String,
     val requiresApiKey: Boolean = true,
     val defaultModelId: String = "",
-    val adapterReady: Boolean = false
+    val adapterReady: Boolean = false,
+    val requiresNvapiPrefix: Boolean = false
 )
 
 object ProviderPresets {
@@ -23,69 +24,24 @@ object ProviderPresets {
             adapterReady = true
         ),
         ProviderPreset(
-            id = "groq",
-            displayName = "Groq",
-            displayNameAr = "جروك (Groq)",
+            id = "nvidia_nim",
+            displayName = "NVIDIA NIM (Cloud)",
+            displayNameAr = "إنفيديا NIM السحابي",
             type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://api.groq.com/openai/v1",
-            defaultModelId = "llama-3.3-70b-versatile",
-            adapterReady = true
-        ),
-        ProviderPreset(
-            id = "deepseek",
-            displayName = "DeepSeek",
-            displayNameAr = "ديب سيك (DeepSeek)",
-            type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://api.deepseek.com/v1",
-            defaultModelId = "deepseek-chat",
-            adapterReady = true
-        ),
-        ProviderPreset(
-            id = "mistral",
-            displayName = "Mistral AI",
-            displayNameAr = "ميسترال (Mistral)",
-            type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://api.mistral.ai/v1",
-            defaultModelId = "mistral-large-latest",
-            adapterReady = true
-        ),
-        ProviderPreset(
-            id = "together",
-            displayName = "Together AI",
-            displayNameAr = "توجيذر (Together AI)",
-            type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://api.together.xyz/v1",
-            defaultModelId = "meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo",
-            adapterReady = true
-        ),
-        ProviderPreset(
-            id = "ollama",
-            displayName = "Ollama (Local)",
-            displayNameAr = "أولاما المحلي (Ollama)",
-            type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "http://10.0.2.2:11434/v1",
-            requiresApiKey = false,
-            defaultModelId = "llama3.2",
-            adapterReady = true
-        ),
-        ProviderPreset(
-            id = "lmstudio",
-            displayName = "LM Studio (Local)",
-            displayNameAr = "LM Studio المحلي",
-            type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "http://10.0.2.2:1234/v1",
-            requiresApiKey = false,
-            defaultModelId = "local-model",
-            adapterReady = true
-        ),
-        ProviderPreset(
-            id = "custom_compat",
-            displayName = "Custom OpenAI-Compatible",
-            displayNameAr = "مزود خارجي مخصص (OpenAI-Compatible)",
-            type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://",
+            defaultBaseUrl = "https://integrate.api.nvidia.com/v1",
             requiresApiKey = true,
-            defaultModelId = "",
+            defaultModelId = "meta/llama-3.3-70b-instruct",
+            adapterReady = true,
+            requiresNvapiPrefix = true
+        ),
+        ProviderPreset(
+            id = "nvidia_nim_local",
+            displayName = "Self-Hosted NIM (LAN)",
+            displayNameAr = "خادم NIM محلي (LAN)",
+            type = ProviderType.LOCAL,
+            defaultBaseUrl = "http://192.168.1.100:8000/v1",
+            requiresApiKey = false,
+            defaultModelId = "meta/llama-3.1-8b-instruct",
             adapterReady = true
         ),
         ProviderPreset(
@@ -116,33 +72,39 @@ object ProviderPresets {
             adapterReady = true
         ),
         ProviderPreset(
-            id = "nvidia_nim",
-            displayName = "NVIDIA NIM (Cloud)",
-            displayNameAr = "إنفيديا NIM السحابي",
+            id = "gemini_openai_compat",
+            displayName = "Gemini (OpenAI-Compat)",
+            displayNameAr = "جيميناي (توافق OpenAI)",
             type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://integrate.api.nvidia.com/v1",
-            requiresApiKey = true,
-            defaultModelId = "meta/llama-3.3-70b-instruct",
+            defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+            defaultModelId = "gemini-2.5-flash",
             adapterReady = true
         ),
         ProviderPreset(
-            id = "nvidia_nim_local",
-            displayName = "Self-Hosted NIM (LAN)",
-            displayNameAr = "خادم NIM محلي (LAN)",
+            id = "groq",
+            displayName = "Groq",
+            displayNameAr = "جروك (Groq)",
             type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "http://192.168.1.100:8000/v1",
-            requiresApiKey = false,
-            defaultModelId = "meta/llama-3.1-8b-instruct",
+            defaultBaseUrl = "https://api.groq.com/openai/v1",
+            defaultModelId = "llama-3.3-70b-versatile",
             adapterReady = true
         ),
         ProviderPreset(
-            id = "nous",
-            displayName = "Nous Portal",
-            displayNameAr = "بوابة نوس (Nous Portal)",
+            id = "mistral",
+            displayName = "Mistral AI",
+            displayNameAr = "ميسترال (Mistral)",
             type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://inference-api.nousresearch.com/v1",
-            requiresApiKey = true,
-            defaultModelId = "Hermes-3-Llama-3.1-70B",
+            defaultBaseUrl = "https://api.mistral.ai/v1",
+            defaultModelId = "mistral-large-latest",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "deepseek",
+            displayName = "DeepSeek",
+            displayNameAr = "ديب سيك (DeepSeek)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.deepseek.com",
+            defaultModelId = "deepseek-chat",
             adapterReady = true
         ),
         ProviderPreset(
@@ -156,6 +118,15 @@ object ProviderPresets {
             adapterReady = true
         ),
         ProviderPreset(
+            id = "together",
+            displayName = "Together AI",
+            displayNameAr = "توجيذر (Together AI)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.together.xyz/v1",
+            defaultModelId = "meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo",
+            adapterReady = true
+        ),
+        ProviderPreset(
             id = "fireworks",
             displayName = "Fireworks AI",
             displayNameAr = "فايرووركس (Fireworks AI)",
@@ -166,43 +137,23 @@ object ProviderPresets {
             adapterReady = true
         ),
         ProviderPreset(
-            id = "deepinfra",
-            displayName = "DeepInfra",
-            displayNameAr = "ديب إنفرا (DeepInfra)",
+            id = "cerebras",
+            displayName = "Cerebras",
+            displayNameAr = "سيريبراس (Cerebras)",
             type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://api.deepinfra.com/v1/openai",
+            defaultBaseUrl = "https://api.cerebras.ai/v1",
             requiresApiKey = true,
-            defaultModelId = "meta-llama/Llama-3.3-70B-Instruct",
+            defaultModelId = "llama-3.3-70b",
             adapterReady = true
         ),
         ProviderPreset(
-            id = "novita",
-            displayName = "Novita AI",
-            displayNameAr = "نوفيتا (Novita AI)",
+            id = "perplexity",
+            displayName = "Perplexity",
+            displayNameAr = "بيربلكسيتي (Perplexity)",
             type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://api.novita.ai/v3/openai",
+            defaultBaseUrl = "https://api.perplexity.ai",
             requiresApiKey = true,
-            defaultModelId = "meta-llama/llama-3.3-70b-instruct",
-            adapterReady = true
-        ),
-        ProviderPreset(
-            id = "huggingface",
-            displayName = "Hugging Face Router",
-            displayNameAr = "هاجينج فيس (Hugging Face)",
-            type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://router.huggingface.co/v1",
-            requiresApiKey = true,
-            defaultModelId = "Qwen/Qwen2.5-72B-Instruct",
-            adapterReady = true
-        ),
-        ProviderPreset(
-            id = "minimax",
-            displayName = "MiniMax",
-            displayNameAr = "ميني ماكس (MiniMax)",
-            type = ProviderType.OPENAI_COMPAT,
-            defaultBaseUrl = "https://api.minimax.io/v1",
-            requiresApiKey = true,
-            defaultModelId = "MiniMax-M1",
+            defaultModelId = "sonar-pro",
             adapterReady = true
         ),
         ProviderPreset(
@@ -226,6 +177,76 @@ object ProviderPresets {
             adapterReady = true
         ),
         ProviderPreset(
+            id = "sambanova",
+            displayName = "SambaNova",
+            displayNameAr = "سامبانوفا (SambaNova)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.sambanova.ai/v1",
+            requiresApiKey = true,
+            defaultModelId = "Meta-Llama-3.3-70B-Instruct",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "huggingface",
+            displayName = "Hugging Face Router",
+            displayNameAr = "هاجينج فيس (Hugging Face)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://router.huggingface.co/v1",
+            requiresApiKey = true,
+            defaultModelId = "Qwen/Qwen2.5-72B-Instruct",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "azure_openai",
+            displayName = "Azure OpenAI",
+            displayNameAr = "أزور أوبن إيه آي (Azure OpenAI)",
+            type = ProviderType.AZURE_OPENAI,
+            defaultBaseUrl = "https://YOUR-RESOURCE.openai.azure.com",
+            requiresApiKey = true,
+            defaultModelId = "gpt-4o",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "deepinfra",
+            displayName = "DeepInfra",
+            displayNameAr = "ديب إنفرا (DeepInfra)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.deepinfra.com/v1/openai",
+            requiresApiKey = true,
+            defaultModelId = "meta-llama/Llama-3.3-70B-Instruct",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "novita",
+            displayName = "Novita AI",
+            displayNameAr = "نوفيتا (Novita AI)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.novita.ai/v3/openai",
+            requiresApiKey = true,
+            defaultModelId = "meta-llama/llama-3.3-70b-instruct",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "minimax",
+            displayName = "MiniMax",
+            displayNameAr = "ميني ماكس (MiniMax)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://api.minimax.io/v1",
+            requiresApiKey = true,
+            defaultModelId = "MiniMax-M1",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "nous",
+            displayName = "Nous Portal",
+            displayNameAr = "بوابة نوس (Nous Portal)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://inference-api.nousresearch.com/v1",
+            requiresApiKey = true,
+            defaultModelId = "Hermes-3-Llama-3.1-70B",
+            adapterReady = true
+        ),
+        ProviderPreset(
             id = "ai_gateway",
             displayName = "Vercel AI Gateway",
             displayNameAr = "بوابة فيرسل (AI Gateway)",
@@ -236,13 +257,53 @@ object ProviderPresets {
             adapterReady = true
         ),
         ProviderPreset(
+            id = "ollama",
+            displayName = "Ollama (Local)",
+            displayNameAr = "أولاما المحلي (Ollama)",
+            type = ProviderType.LOCAL,
+            defaultBaseUrl = "http://localhost:11434/v1",
+            requiresApiKey = false,
+            defaultModelId = "llama3.2",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "lmstudio",
+            displayName = "LM Studio (Local)",
+            displayNameAr = "LM Studio المحلي",
+            type = ProviderType.LOCAL,
+            defaultBaseUrl = "http://localhost:1234/v1",
+            requiresApiKey = false,
+            defaultModelId = "local-model",
+            adapterReady = true
+        ),
+        ProviderPreset(
             id = "hermes_termux_api",
             displayName = "Hermes Termux / Local Bridge",
             displayNameAr = "خادم هرمز المحلي (Termux)",
-            type = ProviderType.OPENAI_COMPAT,
+            type = ProviderType.LOCAL,
             defaultBaseUrl = "http://127.0.0.1:8642/v1",
             requiresApiKey = false,
             defaultModelId = "hermes-agent",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "custom_compat",
+            displayName = "Custom OpenAI-Compatible",
+            displayNameAr = "مزود خارجي مخصص (OpenAI-Compatible)",
+            type = ProviderType.OPENAI_COMPAT,
+            defaultBaseUrl = "https://",
+            requiresApiKey = true,
+            defaultModelId = "",
+            adapterReady = true
+        ),
+        ProviderPreset(
+            id = "custom_anthropic_compat",
+            displayName = "Custom Anthropic-Compatible",
+            displayNameAr = "مزود مخصص (Anthropic-Compatible)",
+            type = ProviderType.ANTHROPIC_COMPAT,
+            defaultBaseUrl = "https://",
+            requiresApiKey = true,
+            defaultModelId = "",
             adapterReady = true
         ),
         ProviderPreset(
@@ -256,4 +317,9 @@ object ProviderPresets {
             adapterReady = true
         )
     )
+
+    fun isNvidiaCloudUrl(baseUrl: String): Boolean {
+        val lower = baseUrl.trim().lowercase()
+        return lower.contains("integrate.api.nvidia.com")
+    }
 }

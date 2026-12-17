@@ -127,7 +127,12 @@ class ProjectRepositoryImpl(
 
         val intake = ceoIntakeAgent.processIntake(clean, emptyMap(), handbook).getOrThrow()
         val hasBlockers = intake.externalBlockers.isNotEmpty()
-        val status = if (intake.isReady && !hasBlockers) ProjectStatus.ROUTING else ProjectStatus.CLARIFYING
+        val askMode = database.storageDao()
+            .getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_ASK_QUESTIONS_MODE)
+            ?.let { raw -> com.example.domain.models.AskQuestionsMode.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
+            ?: com.example.domain.models.CompanyLimitsConfig.DEFAULT_ASK_QUESTIONS_MODE
+        val shouldSkipQuestions = askMode == com.example.domain.models.AskQuestionsMode.NEVER && !hasBlockers
+        val status = if ((intake.isReady || shouldSkipQuestions) && !hasBlockers) ProjectStatus.ROUTING else ProjectStatus.CLARIFYING
 
         val now = System.currentTimeMillis()
         val configuredDefaultBudget = database.storageDao()
@@ -139,13 +144,28 @@ class ProjectRepositoryImpl(
             intake.brief?.estimatedBudgetUsd ?: 0.0
         ).coerceAtLeast(0.50)
 
+        val resolvedBrief = if (shouldSkipQuestions && !intake.isReady && intake.brief == null) {
+            val autoAssumptions = intake.questions.map { q ->
+                "Q${q.questionNumber} (${q.question}): Adopted sensible default."
+            }.ifEmpty { listOf("Proceeded with sensible standard defaults.") }
+            ProjectBrief(
+                title = clean.take(40),
+                objective = clean,
+                deliverables = listOf("Verified deliverable & executive summary"),
+                assumptions = autoAssumptions,
+                estimatedBudgetUsd = effectiveBudgetCap
+            )
+        } else {
+            intake.brief
+        }
+
         val entity = ProjectEntity(
             id = projectId,
-            title = intake.brief?.title?.takeIf { it.isNotBlank() } ?: clean.take(40),
+            title = resolvedBrief?.title?.takeIf { it.isNotBlank() } ?: clean.take(40),
             request = clean,
             status = status,
             language = language,
-            briefJson = intake.brief?.let { json.encodeToString(it) },
+            briefJson = resolvedBrief?.let { json.encodeToString(it) },
             planJson = null,
             planLocked = false,
             budgetCapUsd = effectiveBudgetCap,
@@ -179,7 +199,7 @@ class ProjectRepositoryImpl(
                     if (hasBlockers) json.encodeToString(intake.externalBlockers) else ""
                 )
             )
-            val assumptions = intake.brief?.assumptions.orEmpty()
+            val assumptions = resolvedBrief?.assumptions.orEmpty()
             if (assumptions.isNotEmpty()) {
                 database.storageDao().insertAuditLog(
                     AuditLogEntity(
@@ -262,8 +282,20 @@ class ProjectRepositoryImpl(
             return@runCatching projectId
         }
 
-        // Never stall in CLARIFYING on routine ambiguity: auto-document sensible assumptions and proceed
-        if (project.status == ProjectStatus.CLARIFYING) {
+        val askMode = database.storageDao()
+            .getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_ASK_QUESTIONS_MODE)
+            ?.let { raw -> com.example.domain.models.AskQuestionsMode.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
+            ?: com.example.domain.models.CompanyLimitsConfig.DEFAULT_ASK_QUESTIONS_MODE
+        val autonomy = database.storageDao()
+            .getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_AUTONOMY_LEVEL)
+            ?.let { raw -> com.example.domain.models.AutonomyLevel.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
+            ?: com.example.domain.models.CompanyLimitsConfig.DEFAULT_AUTONOMY_LEVEL
+
+        // Never stall in CLARIFYING on routine ambiguity when BLOCKERS_ONLY/NEVER
+        if (project.status == ProjectStatus.CLARIFYING &&
+            askMode != com.example.domain.models.AskQuestionsMode.WHEN_AMBIGUOUS &&
+            autonomy != com.example.domain.models.AutonomyLevel.MANUAL
+        ) {
             val questions = getPendingClarifications(projectId)
             val autoAssumptions = if (questions.isNotEmpty()) {
                 questions.map { q ->
@@ -317,32 +349,41 @@ class ProjectRepositoryImpl(
             }
         }
 
+        if (autonomy != com.example.domain.models.AutonomyLevel.MANUAL) {
+            continueAutonomousPipeline(projectId)
+        }
+
+        projectId
+    }
+
+    override suspend fun continueAutonomousPipeline(projectId: String): Result<Unit> = runCatching {
+        var project = projectDao.getProject(projectId)
+            ?: throw IllegalArgumentException("Project '$projectId' not found")
+
         if (project.status == ProjectStatus.ROUTING || project.status == ProjectStatus.DRAFT) {
             val routingRes = executeCooRouting(projectId)
             if (routingRes.isFailure) {
                 logPipelinePause(projectId, "COO Routing paused: ${routingRes.exceptionOrNull()?.message}")
-                return@runCatching projectId
+                return@runCatching
             }
         }
 
-        project = projectDao.getProject(projectId) ?: return@runCatching projectId
+        project = projectDao.getProject(projectId) ?: return@runCatching
         if (!project.planLocked && (project.status == ProjectStatus.PLANNING || project.status == ProjectStatus.AWAITING_APPROVAL)) {
             val planRes = generatePlan(projectId)
             if (planRes.isFailure) {
                 logPipelinePause(projectId, "PMO Planning paused: ${planRes.exceptionOrNull()?.message}")
-                return@runCatching projectId
+                return@runCatching
             }
         }
 
-        project = projectDao.getProject(projectId) ?: return@runCatching projectId
+        project = projectDao.getProject(projectId) ?: return@runCatching
         if (project.planLocked && project.status == ProjectStatus.EXECUTING && dagScheduler != null) {
             val execRes = startExecution(projectId)
             if (execRes.isFailure) {
                 logPipelinePause(projectId, "Execution start paused: ${execRes.exceptionOrNull()?.message}")
             }
         }
-
-        projectId
     }
 
     private suspend fun logPipelinePause(projectId: String, detail: String) {
@@ -440,7 +481,19 @@ class ProjectRepositoryImpl(
             budgetCapUsd = project.budgetCapUsd
         ).getOrThrow()
 
-        val autoApprove = database.storageDao().getSetting(KEY_AUTO_APPROVE_PLANS) != "false"
+        val autoApproveSetting = database.storageDao().getSetting(KEY_AUTO_APPROVE_PLANS) != "false"
+        val autonomy = database.storageDao()
+            .getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_AUTONOMY_LEVEL)
+            ?.let { raw -> com.example.domain.models.AutonomyLevel.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
+            ?: com.example.domain.models.CompanyLimitsConfig.DEFAULT_AUTONOMY_LEVEL
+        val autoApproveThreshold = database.storageDao()
+            .getSetting(com.example.domain.models.CompanyLimitsConfig.KEY_PLAN_AUTO_APPROVE_THRESHOLD_USD)
+            ?.toDoubleOrNull()?.coerceAtLeast(0.05)
+            ?: com.example.domain.models.CompanyLimitsConfig.DEFAULT_PLAN_AUTO_APPROVE_THRESHOLD_USD
+        val withinThreshold = plan.totalEstimatedCostUsd <= autoApproveThreshold
+        val autoApprove = autoApproveSetting &&
+            autonomy != com.example.domain.models.AutonomyLevel.MANUAL &&
+            withinThreshold
         val now = System.currentTimeMillis()
 
         database.withTransaction {
@@ -528,11 +581,18 @@ class ProjectRepositoryImpl(
             }
         }
         if (!autoApprove) {
+            val reasonMsg = if (!withinThreshold) {
+                "Estimated plan cost ($${String.format(java.util.Locale.US, "%.2f", plan.totalEstimatedCostUsd)}) exceeds auto-approve threshold ($${String.format(java.util.Locale.US, "%.2f", autoApproveThreshold)})."
+            } else {
+                "${plan.tasks.size} tasks planned. Chairman approval required before execution."
+            }
             notificationHelper?.notifyApprovalNeeded(
                 projectId,
                 "Plan Ready: ${project.title}",
-                "${plan.tasks.size} tasks planned. Chairman approval required before execution."
+                reasonMsg
             )
+        } else if (dagScheduler != null) {
+            startExecution(projectId)
         }
         plan
     }
@@ -708,6 +768,9 @@ class ProjectRepositoryImpl(
                     createdAt = now
                 )
             )
+        }
+        if (dagScheduler != null) {
+            startExecution(projectId)
         }
     }
 
@@ -912,6 +975,9 @@ class ProjectRepositoryImpl(
         val scheduler = dagScheduler ?: throw IllegalStateException("DAG scheduler not configured")
         val proj = projectDao.getProject(projectId) ?: throw IllegalArgumentException("Project not found")
         require(proj.planLocked) { "Plan must be locked before execution." }
+        if (scheduler.isProjectExecutionActive(projectId)) {
+            return@runCatching
+        }
         if (proj.status == ProjectStatus.PAUSED) {
             scheduler.resumeProject(projectId)
         }
@@ -980,7 +1046,14 @@ class ProjectRepositoryImpl(
             )
         }
         val proj = projectDao.getProject(projectId)
-        if (proj?.status == ProjectStatus.EXECUTING) {
+        if (proj?.status == ProjectStatus.FAILED_WITH_REPORT) {
+            val resumedStatus = com.example.domain.statemachine.ProjectStateMachine.requireTransition(
+                ProjectStatus.FAILED_WITH_REPORT,
+                ProjectStatus.EXECUTING
+            )
+            projectDao.upsertProject(proj.copy(status = resumedStatus))
+            dagScheduler?.launchProjectExecution(projectId)
+        } else if (proj?.status == ProjectStatus.EXECUTING) {
             dagScheduler?.launchProjectExecution(projectId)
         }
     }

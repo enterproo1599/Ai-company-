@@ -2,6 +2,7 @@ package com.example.data.providers
 
 import com.example.data.room.entity.ProviderEntity
 import com.example.data.security.KeyVault
+import com.example.domain.models.ChatMessage
 import com.example.domain.models.LlmRequest
 import com.example.domain.models.MessageRole
 import com.example.domain.models.ModelInfo
@@ -46,7 +47,8 @@ class GeminiProvider(
         jsonMode = true,
         contextWindow = 1_048_576
     ),
-    private val modelPricingLookup: (String) -> Pair<Double, Double> = { 0.0 to 0.0 }
+    private val modelPricingLookup: (String) -> Pair<Double, Double> = { 0.0 to 0.0 },
+    private val probeFallbackModelId: String? = null
 ) : LlmProvider {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -86,12 +88,17 @@ class GeminiProvider(
             result.fold(
                 onSuccess = { body -> parser.parseNonStreamingResponse(body).forEach { trySend(it) } },
                 onFailure = { ex ->
-                    val code = (ex as? ProviderHttpSupport.HttpStatusException)?.code
+                    val httpEx = ex as? ProviderHttpSupport.HttpStatusException
+                    val code = httpEx?.code
+                    val msg = ex.message ?: "Gemini request failed"
+                    val classified = LlmErrorClassifier.classify(code, msg, httpEx?.retryAfterMs)
                     trySend(
                         StreamEvent.Error(
-                            message = ex.message ?: "Gemini request failed",
+                            message = msg,
                             code = code,
-                            retryable = code != null && RetryPolicy.isRetryableStatus(code)
+                            retryable = classified.retryable,
+                            retryAfterMs = httpEx?.retryAfterMs,
+                            errorClass = classified.errorClass
                         )
                     )
                 }
@@ -180,7 +187,28 @@ class GeminiProvider(
             val count = modelsResult.getOrDefault(emptyList()).size
             Result.success("Connected to Gemini ($count models available)")
         } else {
-            Result.failure(modelsResult.exceptionOrNull() ?: IllegalStateException("Connection failed"))
+            val ex = modelsResult.exceptionOrNull()
+            val statusCode = (ex as? ProviderHttpSupport.HttpStatusException)?.code
+            val probeModel = probeFallbackModelId?.trim()?.takeIf { it.isNotEmpty() }
+            if (statusCode == 401 || statusCode == 403 || probeModel == null) {
+                Result.failure(ex ?: IllegalStateException("Connection failed"))
+            } else {
+                val apiKey = keyVault.getKey(provider.keyAlias)?.trim().orEmpty()
+                val probeReq = LlmRequest(
+                    model = probeModel,
+                    messages = listOf(ChatMessage(MessageRole.USER, listOf(Part.Text("OK")))),
+                    temperature = 0.0,
+                    maxTokens = 8
+                )
+                val payload = buildChatPayload(probeReq)
+                val endpoint = buildModelActionUrl(probeModel, "generateContent")
+                val httpRequest = buildAuthorizedRequest(endpoint, apiKey)
+                    .post(payload.toRequestBody(mediaTypeJson))
+                    .build()
+                rateLimiter.withPermit(provider.id) {
+                    ProviderHttpSupport.executeWithHttpRetries(httpClient, httpRequest)
+                }.map { "Connected via inference probe ($probeModel)" }
+            }
         }
     }
 

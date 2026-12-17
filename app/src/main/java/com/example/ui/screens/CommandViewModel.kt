@@ -142,6 +142,7 @@ class CommandViewModel(
                         ProjectStatus.CLARIFYING -> "External blocker requires Chairman attention."
                         ProjectStatus.AWAITING_APPROVAL -> "Plan ready for Chairman approval."
                         ProjectStatus.DELIVERED -> "Project completed & delivered!"
+                        ProjectStatus.FAILED_WITH_REPORT -> "Stopped with failure report — check Timeline & Approvals."
                         else -> "Autonomous execution started!"
                     }
                     _events.emit(msg)
@@ -169,7 +170,10 @@ class CommandViewModel(
                 .onSuccess { intake ->
                     pendingQuestions.value = if (intake.isReady) emptyList() else intake.questions
                     clarificationAnswers.value = emptyMap()
-                    _events.emit(if (intake.isReady) "Brief ready for COO routing!" else "Clarifications submitted.")
+                    if (intake.isReady) {
+                        projectRepository.continueAutonomousPipeline(projectId)
+                    }
+                    _events.emit(if (intake.isReady) "Brief ready — autonomous pipeline resumed!" else "Clarifications submitted.")
                 }
                 .onFailure { ex -> _events.emit(ex.message ?: "Failed to submit clarifications") }
             isProcessing.value = false

@@ -88,6 +88,8 @@ sealed interface StreamEvent {
     data class Error(
         val message: String,
         val code: Int? = null,
-        val retryable: Boolean = false
+        val retryable: Boolean = false,
+        val retryAfterMs: Long? = null,
+        val errorClass: com.example.data.providers.LlmErrorClass? = null
     ) : StreamEvent
 }

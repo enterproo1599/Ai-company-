@@ -43,7 +43,8 @@ class OpenAiCompatProvider(
     private val httpClient: OkHttpClient,
     private val rateLimiter: ProviderRateLimiter,
     override val capabilities: ProviderCapabilities = ProviderCapabilities(),
-    private val modelPricingLookup: (String) -> Pair<Double, Double> = { 0.0 to 0.0 }
+    private val modelPricingLookup: (String) -> Pair<Double, Double> = { 0.0 to 0.0 },
+    private val probeFallbackModelId: String? = null
 ) : LlmProvider {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -92,12 +93,17 @@ class OpenAiCompatProvider(
                     parser.parseNonStreamingResponse(body).forEach { trySend(it) }
                 },
                 onFailure = { ex ->
-                    val code = (ex as? HttpStatusException)?.code
+                    val httpEx = ex as? HttpStatusException
+                    val code = httpEx?.code
+                    val msg = ex.message ?: "Request failed"
+                    val classified = LlmErrorClassifier.classify(code, msg, httpEx?.retryAfterMs)
                     trySend(
                         StreamEvent.Error(
-                            message = ex.message ?: "Request failed",
+                            message = msg,
                             code = code,
-                            retryable = code != null && RetryPolicy.isRetryableStatus(code)
+                            retryable = classified.retryable,
+                            retryAfterMs = httpEx?.retryAfterMs,
+                            errorClass = classified.errorClass
                         )
                     )
                 }
@@ -148,21 +154,26 @@ class OpenAiCompatProvider(
                             return
                         }
                         val code = response?.code
-                        if (code != null && RetryPolicy.isRetryableStatus(code) && attempt < retryConfig.maxRetries) {
+                        val rawRetryAfter = response?.header("Retry-After")
+                        val parsedRetryAfterMs = RetryPolicy.parseRetryAfterMs(rawRetryAfter)
+                        if (RetryPolicy.shouldRetryInline(code, rawRetryAfter, retryConfig) && attempt < retryConfig.maxRetries) {
                             shouldRetry = true
-                            retryAfterHeader = response.header("Retry-After")
-                            response.close()
+                            retryAfterHeader = rawRetryAfter
+                            response?.close()
                             doneSignal.complete(Unit)
                             return
                         }
                         val bodySnippet = runCatching { response?.body?.string()?.take(300) }.getOrNull()
                         response?.close()
                         val msg = buildHttpErrorMessage(code, bodySnippet, t)
+                        val classified = LlmErrorClassifier.classify(code, msg, parsedRetryAfterMs)
                         trySend(
                             StreamEvent.Error(
                                 message = msg,
                                 code = code,
-                                retryable = code != null && RetryPolicy.isRetryableStatus(code)
+                                retryable = classified.retryable,
+                                retryAfterMs = parsedRetryAfterMs,
+                                errorClass = classified.errorClass
                             )
                         )
                         doneSignal.complete(Unit)
@@ -234,6 +245,38 @@ class OpenAiCompatProvider(
             return@withContext Result.success("Connected ($count models available)")
         }
         val errMsg = modelsResult.exceptionOrNull()?.message ?: "Connection failed"
+        // For endpoints where GET /models is unavailable or restricted (e.g. NVIDIA/custom inference relays),
+        // fall back to a minimal chat inference check if a target model is configured.
+        val fallbackModel = probeFallbackModelId?.takeIf { it.isNotBlank() }
+        if (fallbackModel != null && !errMsg.contains("401") && !errMsg.contains("403")) {
+            val validation = ProviderUrlValidator.validateBaseUrl(provider.baseUrl)
+            if (validation == UrlValidationStatus.INVALID_URL || validation == UrlValidationStatus.PUBLIC_CLEARTEXT_BLOCKED) {
+                return@withContext Result.failure(IllegalArgumentException(errMsg))
+            }
+            val apiKey = keyVault.getKey(provider.keyAlias)?.trim().orEmpty()
+            val probeReq = LlmRequest(
+                model = fallbackModel,
+                messages = listOf(
+                    com.example.domain.models.ChatMessage(MessageRole.USER, listOf(Part.Text("Reply with OK.")))
+                ),
+                temperature = 0.0,
+                maxTokens = 8
+            )
+            val endpoint = buildEndpointUrl("chat/completions")
+            val payload = buildChatPayload(probeReq, stream = false)
+            val httpRequest = buildAuthorizedRequest(endpoint, apiKey)
+                .post(payload.toRequestBody(mediaTypeJson))
+                .build()
+            val inferenceRes = rateLimiter.withPermit(provider.id) {
+                executeWithHttpRetries(httpRequest)
+            }
+            if (inferenceRes.isSuccess) {
+                return@withContext Result.success("Connected via inference probe ($fallbackModel)")
+            }
+            return@withContext Result.failure(
+                inferenceRes.exceptionOrNull() ?: IllegalStateException(errMsg)
+            )
+        }
         Result.failure(IllegalStateException(errMsg))
     }
 
@@ -249,13 +292,17 @@ class OpenAiCompatProvider(
                     retryAfter = response.header("Retry-After")
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        throw HttpStatusException(response.code, buildHttpErrorMessage(response.code, body.take(300), null))
+                        throw HttpStatusException(
+                            response.code,
+                            buildHttpErrorMessage(response.code, body.take(300), null),
+                            RetryPolicy.parseRetryAfterMs(retryAfter)
+                        )
                     }
                     body
                 }
             }
             if (callResult.isSuccess) return callResult
-            val retryable = code != null && RetryPolicy.isRetryableStatus(code!!)
+            val retryable = RetryPolicy.shouldRetryInline(code, retryAfter, retryConfig)
             if (!retryable || attempt >= retryConfig.maxRetries) {
                 return callResult
             }
@@ -275,7 +322,14 @@ class OpenAiCompatProvider(
     internal fun buildEndpointUrl(path: String): String {
         val cleanBase = provider.baseUrl.trim().trimEnd('/')
         val cleanPath = path.trimStart('/')
-        return if (cleanBase.endsWith("/v1")) {
+        val lower = cleanBase.lowercase()
+        val alreadyVersioned = lower.endsWith("/v1") ||
+            lower.endsWith("/v1beta/openai") ||
+            lower.endsWith("/v3/openai") ||
+            lower.endsWith("/v1/openai") ||
+            lower.endsWith("/paas/v4") ||
+            Regex("""/v\d+$""").containsMatchIn(lower)
+        return if (alreadyVersioned) {
             "$cleanBase/$cleanPath"
         } else {
             "$cleanBase/v1/$cleanPath"
@@ -409,5 +463,9 @@ class OpenAiCompatProvider(
         return if (detail.isNullOrBlank()) base else "$base — $detail"
     }
 
-    private class HttpStatusException(val code: Int, message: String) : IllegalStateException(message)
+    private class HttpStatusException(
+        val code: Int,
+        message: String,
+        val retryAfterMs: Long? = null
+    ) : IllegalStateException(message)
 }

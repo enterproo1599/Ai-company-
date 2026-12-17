@@ -64,26 +64,16 @@ class ProviderCircuitBreaker(
     fun recordFailure(providerId: String, statusCode: Int? = null, errorMessage: String? = null) {
         val now = timeProvider()
         val prev = getState(providerId)
-        val failures = prev.consecutiveFailures + 1
-        val isAuthError = statusCode == 401 || statusCode == 403 ||
-            errorMessage?.lowercase()?.let { msg ->
-                msg.contains("unauthorized") || msg.contains("invalid api key") || msg.contains("401") || msg.contains("403")
-            } == true
-
-        // Per-request client payload errors (e.g. context_length_exceeded 400/413/422) should trigger
-        // task self-healing (failover/split) without tripping the provider circuit for unrelated smaller tasks.
-        val isClientError = statusCode in setOf(400, 404, 413, 422) ||
-            errorMessage?.lowercase()?.let { msg ->
-                msg.contains("400") || msg.contains("413") || msg.contains("422") ||
-                    msg.contains("context length") || msg.contains("context_length") ||
-                    msg.contains("bad request")
-            } == true
-        if (!isAuthError && isClientError) {
+        val classified = LlmErrorClassifier.classify(statusCode = statusCode, message = errorMessage)
+        if (!classified.shouldTripCircuit) {
             return
         }
 
-        val shouldOpen = prev.status == CircuitStatus.HALF_OPEN || isAuthError || failures >= failureThreshold
-        val cooldown = if (isAuthError) authCooldownMs else transientCooldownMs
+        val failures = prev.consecutiveFailures + 1
+        val shouldOpen = prev.status == CircuitStatus.HALF_OPEN ||
+            classified.shouldOpenCircuitImmediately ||
+            failures >= failureThreshold
+        val cooldown = if (classified.shouldOpenCircuitImmediately) authCooldownMs else transientCooldownMs
 
         val next = ProviderCircuitState(
             providerId = providerId,

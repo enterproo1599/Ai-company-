@@ -94,9 +94,12 @@ fun ProviderEditorDialog(
     val selectedPreset = remember(selectedPresetId) {
         ProviderPresets.all.firstOrNull { it.id == selectedPresetId }
     }
+    val isNvidiaCloud = remember(baseUrl) { ProviderPresets.isNvidiaCloudUrl(baseUrl) }
+    val nvidiaKeyInvalid = isNvidiaCloud && apiKey.isNotBlank() && !apiKey.trim().startsWith("nvapi-")
     val urlStatus = remember(baseUrl) { ProviderUrlValidator.validateBaseUrl(baseUrl) }
     val semantic = LocalSemanticColors.current
     val canSave = name.isNotBlank() &&
+        !nvidiaKeyInvalid &&
         urlStatus != UrlValidationStatus.INVALID_URL &&
         urlStatus != UrlValidationStatus.PUBLIC_CLEARTEXT_BLOCKED
 
@@ -216,9 +219,25 @@ fun ProviderEditorDialog(
                     else -> Unit
                 }
 
+                if (isNvidiaCloud) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = strings.nvidiaKeyPrefixHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
+                    isError = nvidiaKeyInvalid,
                     label = {
                         Text(
                             if (selectedPreset?.requiresApiKey == false) {
@@ -230,6 +249,9 @@ fun ProviderEditorDialog(
                     },
                     placeholder = if (existing?.hasKey == true) {
                         { Text("${strings.apiKeySavedHint} (${existing.maskedKey ?: "••••"})") }
+                    } else null,
+                    supportingText = if (nvidiaKeyInvalid) {
+                        { Text(strings.nvidiaKeyPrefixHint, color = semantic.danger) }
                     } else null,
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
@@ -399,19 +421,40 @@ fun ModelManagerDialog(
                                     )
                                 }
                             }
+                            val isEstimated = !item.capabilities.pricingVerified &&
+                                (item.entity.inputPricePer1M > 0.0 || item.entity.outputPricePer1M > 0.0)
                             val pricingLabel = when {
                                 item.entity.inputPricePer1M > 0.0 || item.entity.outputPricePer1M > 0.0 -> {
-                                    val tag = if (item.capabilities.pricingVerified) "" else " est."
-                                    "In $${item.entity.inputPricePer1M}/1M | Out $${item.entity.outputPricePer1M}/1M$tag"
+                                    "In $${item.entity.inputPricePer1M}/1M | Out $${item.entity.outputPricePer1M}/1M"
                                 }
                                 item.capabilities.pricingVerified -> "Free / Local ($0 verified)"
                                 else -> "Unpriced ($0.00 unverified)"
                             }
-                            Text(
-                                text = "Ctx: ${item.capabilities.contextWindow} | $pricingLabel",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Ctx: ${item.capabilities.contextWindow} | $pricingLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (isEstimated) {
+                                    Surface(
+                                        color = LocalSemanticColors.current.warning.copy(alpha = 0.16f),
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier.testTag("estimated_price_badge_${item.entity.modelId}")
+                                    ) {
+                                        Text(
+                                            text = strings.estimatedPricingBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = LocalSemanticColors.current.warning,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             item.capabilities.probeSummary?.let { summary ->
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
@@ -444,6 +487,12 @@ fun ModelManagerDialog(
                                         modifier = Modifier.testTag("probe_model_btn_${item.entity.modelId}")
                                     ) {
                                         Text("Probe")
+                                    }
+                                    TextButton(
+                                        onClick = { onProbeModel(item.entity.modelId, true) },
+                                        modifier = Modifier.testTag("probe_vision_btn_${item.entity.modelId}")
+                                    ) {
+                                        Text(strings.probeWithVisionBtn)
                                     }
                                 }
                                 TextButton(onClick = { editingModel = item }) {
@@ -566,4 +615,149 @@ private fun CapabilityToggle(
         Text(text = label, style = MaterialTheme.typography.bodyMedium)
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+@Composable
+fun ProviderKeyPoolDialog(
+    strings: AppStrings,
+    providerDetails: ProviderWithDetails,
+    onDismiss: () -> Unit,
+    onAddKey: (label: String, plainKey: String) -> Unit,
+    onToggleKey: (keyId: String, enabled: Boolean) -> Unit,
+    onDeleteKey: (keyId: String) -> Unit
+) {
+    var keyLabel by remember { mutableStateOf("") }
+    var plainKey by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
+    val isNvidiaCloud = remember(providerDetails.provider.baseUrl) {
+        ProviderPresets.isNvidiaCloudUrl(providerDetails.provider.baseUrl)
+    }
+    val nvidiaInvalid = isNvidiaCloud && plainKey.isNotBlank() && !plainKey.trim().startsWith("nvapi-")
+    val semantic = LocalSemanticColors.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${strings.keyPoolDialogTitle}: ${providerDetails.provider.name}") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = keyLabel,
+                    onValueChange = { keyLabel = it },
+                    label = { Text(strings.keyLabelInputLabel) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("key_pool_label_input")
+                )
+                OutlinedTextField(
+                    value = plainKey,
+                    onValueChange = { plainKey = it },
+                    isError = nvidiaInvalid,
+                    label = { Text(strings.apiKeyLabel) },
+                    supportingText = if (nvidiaInvalid) {
+                        { Text(strings.nvidiaKeyPrefixHint, color = semantic.danger) }
+                    } else null,
+                    singleLine = true,
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showKey = !showKey }) {
+                            Icon(
+                                imageVector = if (showKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = strings.apiKeyLabel
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("key_pool_secret_input")
+                )
+                Button(
+                    enabled = plainKey.isNotBlank() && !nvidiaInvalid,
+                    onClick = {
+                        onAddKey(keyLabel.trim().ifBlank { "Backup" }, plainKey.trim())
+                        keyLabel = ""
+                        plainKey = ""
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("key_pool_add_button")
+                ) {
+                    Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.addKeyToPoolBtn)
+                }
+
+                HorizontalDivider()
+
+                if (providerDetails.keyPool.isEmpty()) {
+                    Text(
+                        text = strings.noProvidersSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    providerDetails.keyPool.forEach { entry ->
+                        val statusColor = when (entry.status) {
+                            com.example.data.security.ProviderKeyStatus.VALID -> semantic.healthy
+                            com.example.data.security.ProviderKeyStatus.RATE_LIMITED -> semantic.warning
+                            com.example.data.security.ProviderKeyStatus.INVALID,
+                            com.example.data.security.ProviderKeyStatus.QUOTA_EXHAUSTED -> semantic.danger
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("key_pool_item_${entry.keyId}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${entry.label} (${entry.maskedPreview})",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    Text(
+                                        text = entry.status.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = statusColor
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Switch(
+                                        checked = entry.enabled,
+                                        onCheckedChange = { onToggleKey(entry.keyId, it) },
+                                        modifier = Modifier.testTag("key_pool_toggle_${entry.keyId}")
+                                    )
+                                    IconButton(
+                                        onClick = { onDeleteKey(entry.keyId) },
+                                        modifier = Modifier.testTag("key_pool_delete_${entry.keyId}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = strings.deleteBtn
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.closeBtn)
+            }
+        }
+    )
 }

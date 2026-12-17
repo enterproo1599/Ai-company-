@@ -43,7 +43,8 @@ class AnthropicProvider(
         jsonMode = false,
         contextWindow = 200_000
     ),
-    private val modelPricingLookup: (String) -> Pair<Double, Double> = { 0.0 to 0.0 }
+    private val modelPricingLookup: (String) -> Pair<Double, Double> = { 0.0 to 0.0 },
+    private val probeFallbackModelId: String? = null
 ) : LlmProvider {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -83,12 +84,17 @@ class AnthropicProvider(
             result.fold(
                 onSuccess = { body -> parser.parseNonStreamingResponse(body).forEach { trySend(it) } },
                 onFailure = { ex ->
-                    val code = (ex as? ProviderHttpSupport.HttpStatusException)?.code
+                    val httpEx = ex as? ProviderHttpSupport.HttpStatusException
+                    val code = httpEx?.code
+                    val msg = ex.message ?: "Anthropic request failed"
+                    val classified = LlmErrorClassifier.classify(code, msg, httpEx?.retryAfterMs)
                     trySend(
                         StreamEvent.Error(
-                            message = ex.message ?: "Anthropic request failed",
+                            message = msg,
                             code = code,
-                            retryable = code != null && RetryPolicy.isRetryableStatus(code)
+                            retryable = classified.retryable,
+                            retryAfterMs = httpEx?.retryAfterMs,
+                            errorClass = classified.errorClass
                         )
                     )
                 }
@@ -165,10 +171,38 @@ class AnthropicProvider(
         val modelsResult = listModels()
         if (modelsResult.isSuccess) {
             val count = modelsResult.getOrDefault(emptyList()).size
-            Result.success("Connected to Anthropic ($count models available)")
-        } else {
-            Result.failure(modelsResult.exceptionOrNull() ?: IllegalStateException("Connection failed"))
+            return@withContext Result.success("Connected to Anthropic ($count models available)")
         }
+        val errMsg = modelsResult.exceptionOrNull()?.message ?: "Connection failed"
+        val fallbackModel = probeFallbackModelId?.takeIf { it.isNotBlank() }
+        if (fallbackModel != null && !errMsg.contains("401") && !errMsg.contains("403")) {
+            val apiKey = keyVault.getKey(provider.keyAlias)?.trim().orEmpty()
+            if (apiKey.isNotEmpty()) {
+                val endpoint = buildEndpointUrl("messages")
+                val payload = buildChatPayload(
+                    LlmRequest(
+                        model = fallbackModel,
+                        messages = listOf(com.example.domain.models.ChatMessage(MessageRole.USER, listOf(Part.Text("Reply OK.")))),
+                        temperature = 0.0,
+                        maxTokens = 8
+                    ),
+                    stream = false
+                )
+                val req = buildAuthorizedRequest(endpoint, apiKey)
+                    .post(payload.toRequestBody(mediaTypeJson))
+                    .build()
+                val probe = rateLimiter.withPermit(provider.id) {
+                    ProviderHttpSupport.executeWithHttpRetries(httpClient, req)
+                }
+                if (probe.isSuccess) {
+                    return@withContext Result.success("Connected to Anthropic-compatible ($fallbackModel)")
+                }
+                return@withContext Result.failure(
+                    probe.exceptionOrNull() ?: modelsResult.exceptionOrNull() ?: IllegalStateException(errMsg)
+                )
+            }
+        }
+        Result.failure(modelsResult.exceptionOrNull() ?: IllegalStateException("Connection failed"))
     }
 
     internal fun buildEndpointUrl(path: String): String {

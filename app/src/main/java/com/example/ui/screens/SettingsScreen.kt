@@ -134,7 +134,10 @@ fun SettingsScreen(
     onSaveTelegramSettings: (Boolean, String, String?) -> Unit = { _, _, _ -> },
     onTestTelegram: () -> Unit = {},
     onPollTelegram: () -> Unit = {},
-    onOpenTerminal: () -> Unit = {}
+    onOpenTerminal: () -> Unit = {},
+    onAddProviderKey: (String, String, String) -> Unit = { _, _, _ -> },
+    onToggleProviderKey: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onDeleteProviderKey: (String, String) -> Unit = { _, _ -> }
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(events) {
@@ -146,6 +149,7 @@ fun SettingsScreen(
     var showAddEditDialog by remember { mutableStateOf(false) }
     var editingProvider by remember { mutableStateOf<ProviderWithDetails?>(null) }
     var managingModelsForId by remember { mutableStateOf<String?>(null) }
+    var managingKeysForId by remember { mutableStateOf<String?>(null) }
 
     StateScaffold(
         state = state,
@@ -302,6 +306,7 @@ fun SettingsScreen(
                                 onToggleEnabled = { onToggleProviderEnabled(item.provider.id, it) },
                                 onTestConnection = { onTestConnection(item.provider.id) },
                                 onManageModels = { managingModelsForId = item.provider.id },
+                                onManageKeys = { managingKeysForId = item.provider.id },
                                 onEdit = {
                                     editingProvider = item
                                     showAddEditDialog = true
@@ -549,6 +554,20 @@ fun SettingsScreen(
             )
         }
     }
+
+    managingKeysForId?.let { targetId ->
+        val current = dashboardState.providers.firstOrNull { it.provider.id == targetId }
+        if (current != null) {
+            ProviderKeyPoolDialog(
+                strings = strings,
+                providerDetails = current,
+                onDismiss = { managingKeysForId = null },
+                onAddKey = { label, plainKey -> onAddProviderKey(targetId, label, plainKey) },
+                onToggleKey = { keyId, enabled -> onToggleProviderKey(targetId, keyId, enabled) },
+                onDeleteKey = { keyId -> onDeleteProviderKey(targetId, keyId) }
+            )
+        }
+    }
 }
 
 @Composable
@@ -581,6 +600,7 @@ private fun ProviderStatusCard(
     onToggleEnabled: (Boolean) -> Unit,
     onTestConnection: () -> Unit,
     onManageModels: () -> Unit,
+    onManageKeys: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -647,8 +667,16 @@ private fun ProviderStatusCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 StatusBadge(text = statusText, color = dotColor)
+                val keyBadge = when {
+                    item.keyPool.size > 1 -> {
+                        val activeCount = item.keyPool.count { it.enabled && it.status == com.example.data.security.ProviderKeyStatus.VALID }
+                        "Keys $activeCount/${item.keyPool.size} (${item.maskedKey ?: "••••"})"
+                    }
+                    item.hasKey -> "Key ${item.maskedKey ?: "••••"}"
+                    else -> "No Key"
+                }
                 StatusBadge(
-                    text = if (item.hasKey) "Key ${item.maskedKey ?: "••••"}" else "No Key",
+                    text = keyBadge,
                     color = if (item.hasKey) semantic.healthy else semantic.neutral
                 )
                 StatusBadge(
@@ -684,16 +712,33 @@ private fun ProviderStatusCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onTestConnection) {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    TextButton(
+                        onClick = onTestConnection,
+                        modifier = Modifier.testTag("test_connection_btn_${item.provider.id}")
+                    ) {
                         Icon(Icons.Outlined.NetworkCheck, null, Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(strings.testConnectionBtn)
                     }
-                    TextButton(onClick = onManageModels) {
+                    TextButton(
+                        onClick = onManageModels,
+                        modifier = Modifier.testTag("manage_models_btn_${item.provider.id}")
+                    ) {
                         Icon(Icons.Outlined.Tune, null, Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(strings.modelsBtn)
+                    }
+                    TextButton(
+                        onClick = onManageKeys,
+                        modifier = Modifier.testTag("manage_keys_btn_${item.provider.id}")
+                    ) {
+                        Icon(Icons.Outlined.Key, null, Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.manageKeysBtn)
                     }
                 }
                 Row {

@@ -357,6 +357,16 @@ interface AppStrings {
     val terminalClearBtn: String
     val terminalHint: String
     val terminalEmptyHint: String
+    // Phase 1 v2 — Multi-key Vault, Pricing Safety & Capabilities
+    val manageKeysBtn: String
+    val keyPoolDialogTitle: String
+    val keyLabelInputLabel: String
+    val addKeyToPoolBtn: String
+    val nvidiaKeyPrefixHint: String
+    val fallbackInPriceLabel: String
+    val fallbackOutPriceLabel: String
+    val probeWithVisionBtn: String
+    val estimatedPricingBadge: String
 }
 
 private object ArabicStrings : AppStrings {
@@ -699,6 +709,15 @@ private object ArabicStrings : AppStrings {
     override val terminalClearBtn = "مسح الشاشة"
     override val terminalHint = "اكتب أمراً مثل: ls أو ls device أو python3 --version"
     override val terminalEmptyHint = "اكتب help لعرض الأوامر المحلية وملفات الهاتف، أو اختر Termux / HTTP Bridge لتشغيل أوامر النظام."
+    override val manageKeysBtn = "المفاتيح"
+    override val keyPoolDialogTitle = "مجمع مفاتيح API"
+    override val keyLabelInputLabel = "تسمية المفتاح (مثال: احتياطي 1)"
+    override val addKeyToPoolBtn = "إضافة مفتاح"
+    override val nvidiaKeyPrefixHint = "ملاحظة: مفاتيح NVIDIA NIM السحابية يجب أن تبدأ بـ nvapi-"
+    override val fallbackInPriceLabel = "سعر إدخال احتياطي ($/1M)"
+    override val fallbackOutPriceLabel = "سعر إخراج احتياطي ($/1M)"
+    override val probeWithVisionBtn = "فحص + الرؤية"
+    override val estimatedPricingBadge = "تقديري"
 }
 
 private object EnglishStrings : AppStrings {
@@ -1041,6 +1060,15 @@ private object EnglishStrings : AppStrings {
     override val terminalClearBtn = "Clear"
     override val terminalHint = "Type a command (e.g. ls, ls device, python3 --version)..."
     override val terminalEmptyHint = "Type 'help' for local & SAF phone commands, or switch to Termux / HTTP Bridge to run shell commands."
+    override val manageKeysBtn = "Keys"
+    override val keyPoolDialogTitle = "Provider Key Pool"
+    override val keyLabelInputLabel = "Key Label (e.g. Backup 1)"
+    override val addKeyToPoolBtn = "Add Key"
+    override val nvidiaKeyPrefixHint = "Note: NVIDIA NIM Cloud keys must start with 'nvapi-'"
+    override val fallbackInPriceLabel = "Fallback In ($/1M)"
+    override val fallbackOutPriceLabel = "Fallback Out ($/1M)"
+    override val probeWithVisionBtn = "Probe + Vision"
+    override val estimatedPricingBadge = "Estimated"
 }
 
 @Composable

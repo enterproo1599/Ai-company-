@@ -33,6 +33,7 @@ interface ProjectRepository {
         language: String,
         attachments: List<PendingAttachment> = emptyList()
     ): Result<String>
+    suspend fun continueAutonomousPipeline(projectId: String): Result<Unit> = Result.success(Unit)
     suspend fun getPendingClarifications(projectId: String): List<ClarifyingQuestionItem>
     suspend fun submitClarificationAnswers(projectId: String, answers: Map<Int, String>): Result<CeoIntakeResult>
     suspend fun executeCooRouting(projectId: String): Result<CooRoutingResult>

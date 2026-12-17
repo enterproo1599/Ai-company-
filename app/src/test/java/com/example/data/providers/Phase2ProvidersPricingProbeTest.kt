@@ -86,7 +86,7 @@ class Phase2ProvidersPricingProbeTest {
         assertEquals("https://integrate.api.nvidia.com/v1", cloudPreset.defaultBaseUrl)
         assertTrue(cloudPreset.requiresApiKey)
 
-        assertEquals(ProviderType.OPENAI_COMPAT, lanPreset!!.type)
+        assertEquals(ProviderType.LOCAL, lanPreset!!.type)
         assertEquals("http://192.168.1.100:8000/v1", lanPreset.defaultBaseUrl)
         assertFalse(lanPreset.requiresApiKey)
 

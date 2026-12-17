@@ -77,6 +77,8 @@ fun LimitsAndPauseSection(
     var reworkMaxText by remember(limits) { mutableStateOf(limits.maxReworkCycles.toString()) }
     var reviewAvgText by remember(limits) { mutableStateOf(String.format(Locale.US, "%.1f", limits.reviewPassAvgThreshold)) }
     var reviewMinText by remember(limits) { mutableStateOf(limits.reviewPassMinScore.toString()) }
+    var fallbackInText by remember(limits) { mutableStateOf(String.format(Locale.US, "%.2f", limits.fallbackUnknownInPricePer1M)) }
+    var fallbackOutText by remember(limits) { mutableStateOf(String.format(Locale.US, "%.2f", limits.fallbackUnknownOutPricePer1M)) }
 
     LaunchedEffect(limits) {
         concurrentText = limits.concurrentTasks.toString()
@@ -89,6 +91,8 @@ fun LimitsAndPauseSection(
         reworkMaxText = limits.maxReworkCycles.toString()
         reviewAvgText = String.format(Locale.US, "%.1f", limits.reviewPassAvgThreshold)
         reviewMinText = limits.reviewPassMinScore.toString()
+        fallbackInText = String.format(Locale.US, "%.2f", limits.fallbackUnknownInPricePer1M)
+        fallbackOutText = String.format(Locale.US, "%.2f", limits.fallbackUnknownOutPricePer1M)
     }
 
     Card(
@@ -284,6 +288,25 @@ fun LimitsAndPauseSection(
                 )
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = fallbackInText,
+                    onValueChange = { fallbackInText = it },
+                    label = { Text(strings.fallbackInPriceLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_fallback_in_price")
+                )
+                OutlinedTextField(
+                    value = fallbackOutText,
+                    onValueChange = { fallbackOutText = it },
+                    label = { Text(strings.fallbackOutPriceLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).testTag("input_fallback_out_price")
+                )
+            }
+
             Button(
                 onClick = {
                     val updated = limits.copy(
@@ -296,7 +319,9 @@ fun LimitsAndPauseSection(
                         dailySpendCapUsd = dailyCapText.toDoubleOrNull() ?: limits.dailySpendCapUsd,
                         maxReworkCycles = reworkMaxText.toIntOrNull() ?: limits.maxReworkCycles,
                         reviewPassAvgThreshold = reviewAvgText.toDoubleOrNull() ?: limits.reviewPassAvgThreshold,
-                        reviewPassMinScore = reviewMinText.toIntOrNull() ?: limits.reviewPassMinScore
+                        reviewPassMinScore = reviewMinText.toIntOrNull() ?: limits.reviewPassMinScore,
+                        fallbackUnknownInPricePer1M = fallbackInText.toDoubleOrNull() ?: limits.fallbackUnknownInPricePer1M,
+                        fallbackUnknownOutPricePer1M = fallbackOutText.toDoubleOrNull() ?: limits.fallbackUnknownOutPricePer1M
                     )
                     onSaveLimits(updated)
                 },

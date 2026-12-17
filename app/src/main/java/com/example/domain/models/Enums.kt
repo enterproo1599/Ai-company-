@@ -8,9 +8,12 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class ProviderType {
     ANTHROPIC,
+    ANTHROPIC_COMPAT,
     OPENAI,
     GEMINI,
     OPENAI_COMPAT,
+    AZURE_OPENAI,
+    LOCAL,
     VIDEO_ENDPOINT
 }
 
@@ -34,9 +37,31 @@ enum class ProjectStatus {
     FINAL_REVIEW,
     AWAITING_SIGNOFF,
     DELIVERED,
+    FAILED_WITH_REPORT,
     ARCHIVED,
     STOPPED,
     FAILED
+}
+
+@Serializable
+enum class AutonomyLevel {
+    AUTONOMOUS,
+    BALANCED,
+    MANUAL
+}
+
+@Serializable
+enum class AskQuestionsMode {
+    BLOCKERS_ONLY,
+    NEVER,
+    WHEN_AMBIGUOUS
+}
+
+@Serializable
+enum class ReviewStrictness {
+    RELAXED,
+    STANDARD,
+    STRICT
 }
 
 @Serializable
